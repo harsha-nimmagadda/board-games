@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import game from '../src/games/carrom';
 import {
   DEFAULT_SETTINGS,
+  MAX_DRY_SHOTS,
   applyStrike,
   countRemaining,
   init,
@@ -17,18 +18,20 @@ import {
   MAX_STRIKE_ANGLE,
   PIECE_R,
   POCKETS,
+  POCKET_R,
   STRIKER_R,
   createInitialPieces,
   createSim,
+  isStrikerPlacementFree,
   localToBoardPoint,
   simEnergy,
   simulateShot,
   stepSim,
   type BoardPiece,
+  type Side,
 } from '../src/games/carrom/physics';
 import { makeRng } from '../src/games/rng';
 import type { BotLevel, PlayerInfo } from '../src/games/types';
-import { MatchRunner } from '../src/shell/runner';
 
 const players = (n: number, bot?: BotLevel): PlayerInfo[] =>
   Array.from({ length: n }, (_, i) => ({
@@ -58,13 +61,6 @@ function stateWith(overrides: Partial<CarromState>, stOverrides: Partial<CarromS
 function aimAngleSide0(x: number, tx: number, ty: number): number {
   const sy = 1 - BASELINE_OFFSET;
   return Math.atan2(tx - x, sy - ty);
-}
-
-async function playWithCap(r: MatchRunner, maxShots = 400): Promise<void> {
-  for (let i = 0; i < maxShots * 4 && !r.over; i++) {
-    await Promise.resolve();
-    if ((r.state as CarromState).moves >= maxShots) break;
-  }
 }
 
 describe('carrom physics', () => {
@@ -129,6 +125,197 @@ describe('carrom physics', () => {
 
     expect(sim.steps).toBeLessThan(MAX_STEPS);
     expect(simEnergy(sim)).toBe(0);
+  });
+
+  it('handles high-speed pocket-mouth and cushion-corner shots cleanly', () => {
+    // Shoot directly toward and grazing the top-left pocket mouth & adjacent cushions at max power
+    const pk = POCKETS[0]!;
+    for (let offset = -0.05; offset <= 0.05; offset += 0.004) {
+      const pieces = emptyPieces();
+      withPiece(pieces, 0, 0.14, 0.14);
+      withPiece(pieces, 1, 0.09, 0.09);
+      const sx = 0.28;
+      const angle = aimAngleSide0(sx, pk.x + offset, pk.y);
+      const sim = createSim(pieces, { x: sx, angle, power: 1.0 }, 0);
+      for (let s = 0; s < MAX_STEPS; s++) {
+        const ev = stepSim(sim);
+        for (const b of sim.bodies) {
+          if (b.pocketed) continue;
+          expect(b.x).toBeGreaterThanOrEqual(b.r - 1e-7);
+          expect(b.x).toBeLessThanOrEqual(1 - b.r + 1e-7);
+          expect(b.y).toBeGreaterThanOrEqual(b.r - 1e-7);
+          expect(b.y).toBeLessThanOrEqual(1 - b.r + 1e-7);
+        }
+        if (!ev.moving) break;
+      }
+    }
+  });
+
+  it('never lets pieces escape or overlap across 2000 random strong break shots', () => {
+    const rng = makeRng(2026);
+    const startPieces = createInitialPieces();
+    const minDist = 2 * PIECE_R - 1e-4;
+    let outOfBounds = 0;
+    let overlaps = 0;
+
+    for (let i = 0; i < 2000; i++) {
+      const side = (i % 4) as Side;
+      const x = BASELINE_MIN + rng.next() * (BASELINE_MAX - BASELINE_MIN);
+      const angle = (rng.next() * 2 - 1) * MAX_STRIKE_ANGLE;
+      const power = 0.75 + rng.next() * 0.25;
+      const res = simulateShot(startPieces, { x, angle, power }, side);
+
+      for (let a = 0; a < res.pieces.length; a++) {
+        const pa = res.pieces[a]!;
+        if (pa.pocketed) continue;
+        if (
+          !Number.isFinite(pa.x) ||
+          !Number.isFinite(pa.y) ||
+          pa.x < PIECE_R - 1e-6 ||
+          pa.x > 1 - PIECE_R + 1e-6 ||
+          pa.y < PIECE_R - 1e-6 ||
+          pa.y > 1 - PIECE_R + 1e-6
+        ) {
+          outOfBounds++;
+        }
+
+        for (let b = a + 1; b < res.pieces.length; b++) {
+          const pb = res.pieces[b]!;
+          if (pb.pocketed) continue;
+          if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < minDist) {
+            overlaps++;
+          }
+        }
+      }
+    }
+    expect(outOfBounds).toBe(0);
+    expect(overlaps).toBe(0);
+  }, 20000);
+
+  it('never lets pieces escape or overlap across 2000 random layouts including cushion/pocket clusters', () => {
+    const rng = makeRng(7777);
+    const minDist = 2 * PIECE_R - 1e-4;
+    let midStepOutOfBounds = 0;
+    let finalOutOfBounds = 0;
+    let overlaps = 0;
+
+    for (let i = 0; i < 2000; i++) {
+      const pcs = emptyPieces();
+      const placed: BoardPiece[] = [];
+      const count = 4 + rng.int(12);
+
+      for (let k = 0; k < count; k++) {
+        for (let tries = 0; tries < 40; tries++) {
+          // Half the pieces biased near the top-left corner/cushions to stress pocket mouths
+          const nearCorner = k < Math.ceil(count / 2);
+          const x = nearCorner
+            ? PIECE_R + rng.next() * 0.14
+            : PIECE_R + rng.next() * (1 - 2 * PIECE_R);
+          const y = nearCorner
+            ? PIECE_R + rng.next() * 0.14
+            : PIECE_R + rng.next() * (1 - 2 * PIECE_R);
+          let ok = true;
+          for (const pk of POCKETS) {
+            if (Math.hypot(x - pk.x, y - pk.y) <= POCKET_R + 1e-3) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+          for (const q of placed) {
+            if (Math.hypot(x - q.x, y - q.y) < 2 * PIECE_R + 2e-4) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            withPiece(pcs, k, x, y);
+            placed.push(pcs[k]!);
+            break;
+          }
+        }
+      }
+
+      const side = rng.int(4) as Side;
+      let x = BASELINE_MIN + rng.next() * (BASELINE_MAX - BASELINE_MIN);
+      if (!isStrikerPlacementFree(pcs, x, side)) {
+        let found = false;
+        for (let t = 0; t <= 20; t++) {
+          const cand = BASELINE_MIN + (t / 20) * (BASELINE_MAX - BASELINE_MIN);
+          if (isStrikerPlacementFree(pcs, cand, side)) {
+            x = cand;
+            found = true;
+            break;
+          }
+        }
+        if (!found) continue;
+      }
+
+      const angle = (rng.next() * 2 - 1) * MAX_STRIKE_ANGLE;
+      const power = 0.7 + rng.next() * 0.3;
+      const sim = createSim(pcs, { x, angle, power }, side);
+      const checkMidSteps = i < 400;
+
+      for (let s = 0; s < MAX_STEPS; s++) {
+        const ev = stepSim(sim);
+        if (checkMidSteps) {
+          for (const b of sim.bodies) {
+            if (b.pocketed) continue;
+            if (b.x < b.r - 1e-6 || b.x > 1 - b.r + 1e-6 || b.y < b.r - 1e-6 || b.y > 1 - b.r + 1e-6) {
+              midStepOutOfBounds++;
+            }
+          }
+        }
+        if (!ev.moving) break;
+      }
+
+      const unpocketed = sim.bodies.filter((b) => !b.pocketed && b.id !== -1);
+      for (let a = 0; a < unpocketed.length; a++) {
+        const pa = unpocketed[a]!;
+        if (pa.x < PIECE_R - 1e-6 || pa.x > 1 - PIECE_R + 1e-6 || pa.y < PIECE_R - 1e-6 || pa.y > 1 - PIECE_R + 1e-6) {
+          finalOutOfBounds++;
+        }
+        for (let b = a + 1; b < unpocketed.length; b++) {
+          const pb = unpocketed[b]!;
+          if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < minDist) {
+            overlaps++;
+          }
+        }
+      }
+    }
+
+    expect(midStepOutOfBounds).toBe(0);
+    expect(finalOutOfBounds).toBe(0);
+    expect(overlaps).toBe(0);
+  }, 20000);
+
+  it('replay simulation matches final engine piece positions deterministically', () => {
+    let s = init(players(2), DEFAULT_SETTINGS, 99);
+    const rng = makeRng(99);
+    for (let m = 0; m < 12 && !s.over; m++) {
+      const act = game.engine.bot(s, s.turn, 'normal', rng, 0)!;
+      const next = applyStrike(s, s.turn, act)!;
+      expect(next).not.toBeNull();
+      const ls = next.lastShot!;
+      const replaySim = createSim(ls.beforePieces, ls.strike, ls.side);
+      for (let step = 0; step < MAX_STEPS; step++) {
+        const ev = stepSim(replaySim);
+        if (!ev.moving) break;
+      }
+      if (ls.returned.length === 0 && ls.boardWonBy === null) {
+        for (const p of next.pieces) {
+          const b = replaySim.bodies.find((body) => body.id === p.id);
+          if (!b) {
+            expect(p.pocketed).toBe(true);
+          } else {
+            expect(b.pocketed).toBe(p.pocketed);
+            expect(b.x).toBeCloseTo(p.x, 12);
+            expect(b.y).toBeCloseTo(p.y, 12);
+          }
+        }
+      }
+      s = next;
+    }
   });
 });
 
@@ -359,16 +546,71 @@ describe('carrom rules & engine', () => {
 });
 
 describe('carrom bots', () => {
-  it('completes 2-player and 4-player bot games within shot cap', async () => {
-    for (const n of [2, 4]) {
-      const r = new MatchRunner(game, players(n, 'normal'), { match: 'one' }, { manual: true });
-      await playWithCap(r, 350);
-      expect(r.over).toBe(true);
-      const sum = r.summary();
-      expect(sum.outcome).not.toBeNull();
-      expect(sum.outcome!.winners.length).toBe(n === 2 ? 1 : 2);
-      r.stop();
+  /** Play one all-bot board to the end with fixed seeds; returns shots used and the final state. */
+  function playBotBoard(n: number, seed: number, cap = 350): { shots: number; s: CarromState } {
+    let s = init(players(n, 'normal'), { match: 'one', queenCover: true, aimGuide: 'long' }, seed);
+    const rng = makeRng(seed * 7);
+    let shots = 0;
+    while (!s.over && shots < cap) {
+      const act = game.engine.bot(s, s.turn, 'normal', rng, 0);
+      expect(act).not.toBeNull();
+      const next = game.engine.apply(s, s.turn, act!, 0);
+      expect(next).not.toBeNull();
+      s = next!;
+      shots++;
     }
+    return { shots, s };
+  }
+
+  it('completes 2-player and 4-player bot games within shot cap (fixed seeds)', () => {
+    for (const n of [2, 4]) {
+      for (const seed of [1, 2, 3]) {
+        const { shots, s } = playBotBoard(n, seed);
+        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
+        const sum = game.engine.summary(game.engine.view(s, null));
+        expect(sum.outcome).not.toBeNull();
+        expect(sum.outcome!.winners.length).toBe(n === 2 ? 1 : 2);
+      }
+    }
+  });
+
+  // Seeds 1..150 (2p and 4p) all finish; the full sweep takes minutes, so CI keeps the seeds that used to stall
+  // (late-board pieces resting on cushions) plus a spread of others. Run with CARROM_FULL=1 for the whole range.
+  it('regression: formerly stuck boards finish within 350 shots', () => {
+    const full = process.env.CARROM_FULL === '1';
+    const seeds2 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 28, 42, 66, 109, 126, 128, 144];
+    const seeds4 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 42, 66];
+    for (const [n, seeds] of [[2, seeds2], [4, seeds4]] as const) {
+      for (const seed of seeds) {
+        const { shots, s } = playBotBoard(n, seed);
+        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
+      }
+    }
+  }, process.env.CARROM_FULL === '1' ? 900000 : 120000);
+
+  it('bot always aims to touch one of its own pieces when pieces rest on cushions', () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 1, 0.73, 0.88); // white, on the bottom cushion
+    withPiece(pieces, 10, 0.96, 0.13); // black on right cushion
+    withPiece(pieces, 11, 0.74, 0.04);
+    const s = stateWith({ pieces, turn: 0 });
+    const act = game.engine.bot(s, 0, 'normal', makeRng(1), 0)!;
+    const res = simulateShot(s.pieces, { x: act.x, angle: act.angle, power: act.power }, 0);
+    const white = res.pieces.find((p) => p.id === 1)!;
+    expect(Math.hypot(white.x - 0.73, white.y - 0.88) > 0.004 || white.pocketed).toBe(true);
+  });
+
+  it('safety net: a board with no pocketing for MAX_DRY_SHOTS shots is awarded by pieces left', () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 1, 0.3, 0.3);
+    withPiece(pieces, 2, 0.4, 0.3);
+    withPiece(pieces, 10, 0.7, 0.3);
+    const s = stateWith({ pieces, turn: 0, dryShots: MAX_DRY_SHOTS - 1 });
+    const next = game.engine.apply(s, 0, { t: 'strike', x: 0.5, angle: 0, power: 0.2 }, 0)!;
+    expect(next.over).toBe(true);
+    expect(next.lastShot!.stalemate).toBe(true);
+    expect(next.lastShot!.boardWonBy).toBe(1); // black has fewer pieces left
+    expect(game.rules.join(' ')).toContain(String(MAX_DRY_SHOTS));
   });
 
   it('hard bot decisions stay fast (< 300ms) and hard beats easy across seeded games', () => {

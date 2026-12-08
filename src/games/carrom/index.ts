@@ -3,6 +3,7 @@ import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
 import {
   DEFAULT_SETTINGS,
+  MAX_DRY_SHOTS,
   engine,
   parseSettings,
   type AimGuideMode,
@@ -42,6 +43,7 @@ const game: GameDef<CarromState, CarromAction, CarromView, CarromSettings> = {
     'When Queen Cover is on, pocketing the red Queen must be covered by sinking one of your own pieces in the same or immediate next shot, or the Queen returns to the centre.',
     'You cannot sink your final piece while the Queen is still on the board or uncovered.',
     'Win a board by pocketing all your pieces; score 1 point per opponent piece left (+3 for covering the Queen).',
+    `Stalemate: if ${MAX_DRY_SHOTS} shots in a row pocket nothing, the board ends and goes to the side with fewer pieces left (a tie goes to the side holding the Queen, otherwise White).`,
   ],
   minPlayers: 2,
   maxPlayers: 4,
