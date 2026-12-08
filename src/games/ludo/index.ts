@@ -11,6 +11,7 @@ import {
   type LudoView,
 } from './engine';
 import { createUI } from './ui';
+import { LUDO_COLORS, seatColors } from './board';
 
 /** Home-card icon: classic cross-shaped Ludo board with four coloured yards & centre triangles. viewBox 0 0 100 100. */
 const icon = `
@@ -52,6 +53,7 @@ const game: GameDef<LudoState, LudoAction, LudoView, LudoSettings> = {
   maxPlayers: 4,
   hiddenInfo: false,
   order: 20,
+  seatColor: (seat, n) => LUDO_COLORS[seatColors(n)[seat] ?? seat % 4]!.main,
   icon,
   settings: {
     defaults: DEFAULT_SETTINGS,

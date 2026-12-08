@@ -207,7 +207,7 @@ export class MatchScreen {
       },
     });
     const name = h('b', { text: p.name });
-    name.style.color = seatColor(seat);
+    name.style.color = this.opts.game.seatColor?.(seat, this.opts.players.length) ?? seatColor(seat);
     this.curtain.replaceChildren(h('div', { class: 'curtain-card' }, h('p', { class: 'curtain-big' }, 'Pass the device to ', name), h('p', { class: 'dim', text: 'Everyone else: no peeking!' }), btn));
     setTimeout(() => btn.focus(), 30);
   }
@@ -230,7 +230,7 @@ export class MatchScreen {
           h('span', { class: 'chip-name', text: p.name + (localSeats.length === 1 && localSeats[0] === p.seat ? ' (you)' : '') + (p.kind === 'bot' ? ' 🤖' : '') }),
           sum.scores && sum.scores[p.seat] !== undefined ? h('span', { class: 'chip-score', text: String(sum.scores[p.seat]) }) : null,
         );
-        chip.style.setProperty('--ink', seatColor(p.seat));
+        chip.style.setProperty('--ink', this.opts.game.seatColor?.(p.seat, players.length) ?? seatColor(p.seat));
         return chip;
       }),
     );

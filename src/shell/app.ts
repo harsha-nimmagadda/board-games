@@ -163,7 +163,7 @@ export class App {
         ...seats.map((s, i) => {
           const name = h('input', { class: 'seat-name', attrs: { type: 'text', maxlength: '20', placeholder: s.kind === 'human' ? `Player ${i + 1}` : `Bot ${i + 1}`, 'aria-label': `Seat ${i + 1} name` } });
           name.value = s.name;
-          name.style.color = seatColor(i);
+          name.style.color = game.seatColor?.(i, seats.length) ?? seatColor(i);
           name.addEventListener('input', () => (s.name = name.value));
           const kind = h(
             'select',
@@ -179,7 +179,7 @@ export class App {
           const del = h('button', { class: 'btn tiny', text: '✕', attrs: { type: 'button', 'aria-label': 'Remove seat' }, on: { click: () => ((seats = seats.filter((x) => x !== s)), render()) } });
           del.disabled = seats.length <= game.minPlayers;
           const dot = h('i', { class: 'ink-dot' });
-          dot.style.background = seatColor(i);
+          dot.style.background = game.seatColor?.(i, seats.length) ?? seatColor(i);
           return h('div', { class: 'seat' }, dot, name, kind, del);
         }),
       );

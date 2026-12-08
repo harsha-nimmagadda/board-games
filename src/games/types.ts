@@ -128,6 +128,11 @@ export interface GameDef<S = any, A = any, V = any, St = any> {
   order: number;
   /** Inline SVG markup (viewBox 0 0 100 100) drawn in pen style, for the home card. */
   icon: string;
+  /**
+   * Optional: the colour of `seat` in a match of `n` players, when the game has its own piece colours
+   * (Ludo red/green/yellow/blue, Chess white/black). The shell uses it for the player strip and lobby dots.
+   */
+  seatColor?(seat: Seat, n: number): string;
   settings: SettingsDef<St>;
   engine: GameEngine<S, A, V, St>;
   createUI(ctx: UICtx<A, St>): GameUI<V>;
