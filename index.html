@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" style="background:#063d27">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#063d27" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Board Games: Ludo, Snakes &amp; Ladders, Chess, Carrom, Backgammon and more. Play bots, pass and play, or online with friends peer-to-peer." />
+    <meta name="apple-mobile-web-app-title" content="Board Games" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Board Games</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #063d27; }
+      #boot {
+        position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(ellipse at 50% 35%, #0b5d3b 0%, #063d27 75%);
+        transition: opacity .35s ease-out;
+        font: 700 clamp(36px, 10vw, 64px)/1 Georgia, 'Times New Roman', serif;
+        letter-spacing: .04em;
+        color: #e8b64c;
+        text-shadow: 0 4px 18px rgba(0, 0, 0, .45);
+      }
+      #boot .boot-suits {
+        display: flex; gap: 16px; font-size: clamp(20px, 4.5vw, 30px); line-height: 1; letter-spacing: 0;
+      }
+      #boot .suit-b { color: #f3ead3; }
+      #boot .suit-r { color: #ef4444; }
+      #boot.done { opacity: 0; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <div id="boot" role="status" aria-label="Loading Board Games">
+      <span>Board Games</span>
+      <span class="boot-suits" aria-hidden="true">
+        <span class="suit-b">♠</span>
+        <span class="suit-r">♥</span>
+        <span class="suit-r">♦</span>
+        <span class="suit-b">♣</span>
+      </span>
+    </div>
+    <div id="ui"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
