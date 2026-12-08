@@ -52,98 +52,68 @@ function hasContact(board: readonly number[], bar: readonly [number, number]): b
 }
 
 /**
- * Compute exact probability (0..1) that `opp` can hit a blot at canonical point `p` (1..24) on their next roll.
- * Accounts for bar re-entry constraints and blocked intermediate points.
+ * Fast shot probability (0..1) that `opp` can hit a blot at canonical point `p` (1..24) on their next roll.
+ * Uses O(1) combinatorial counting over direct (1..6) and combo (7..12) distances with no inner 21-roll loop.
  */
 function blotHitProbability(board: readonly number[], bar: readonly [number, number], opp: Seat, p: number): number {
   const oppSign = opp === 0 ? 1 : -1;
   const oppBar = bar[opp]!;
 
-  // If opp has >= 2 checkers on the bar, they can only enter from the bar.
   if (oppBar >= 2) {
-    // Can only hit `p` if `p` is in opp's entry zone (opp=0 enters 24..19, opp=1 enters 1..6)
     const dist = opp === 0 ? 25 - p : p;
-    if (dist < 1 || dist > 6) return 0;
-    // Probability of rolling at least one `dist`: 11 / 36
-    return 11 / 36;
+    return dist >= 1 && dist <= 6 ? 11 / 36 : 0;
   }
 
-  // Pre-collect checker distances from `p` for `opp`:
-  // For opp=0 (moves down 24 -> 1), opp checkers at `q > p` can hit at distance `d = q - p`.
-  // For opp=1 (moves up 1 -> 24), opp checkers at `q < p` can hit at distance `d = p - q`.
-  // If oppBar === 1, opp must enter with one die (say d1) and could hit `p` either directly from bar (d1)
-  // OR by entering on q_enter and then using d2 (or hitting with the entered checker at distance d1+d2).
-  let ways = 0;
-  for (const r of DICE_ROLLS) {
-    const { d1, d2 } = r;
-    const isDouble = d1 === d2;
-    let hits = false;
-
-    if (oppBar === 1) {
-      const enter1 = opp === 0 ? 25 - d1 : d1;
-      const enter2 = opp === 0 ? 25 - d2 : d2;
-      if (enter1 === p || enter2 === p) {
-        hits = true;
-      } else {
-        // Enter with d1 (if open) then hit with d2 (either from enter1 or from board)
-        const open1 = board[enter1 - 1]! * oppSign >= -1;
-        const open2 = board[enter2 - 1]! * oppSign >= -1;
-        if (open1) {
-          const fromEnter1 = opp === 0 ? enter1 - d2 : enter1 + d2;
-          const srcBoard2 = opp === 0 ? p + d2 : p - d2;
-          if (fromEnter1 === p || (srcBoard2 >= 1 && srcBoard2 <= 24 && board[srcBoard2 - 1]! * oppSign > 0)) {
-            hits = true;
-          }
-        }
-        if (!hits && !isDouble && open2) {
-          const fromEnter2 = opp === 0 ? enter2 - d1 : enter2 + d1;
-          const srcBoard1 = opp === 0 ? p + d1 : p - d1;
-          if (fromEnter2 === p || (srcBoard1 >= 1 && srcBoard1 <= 24 && board[srcBoard1 - 1]! * oppSign > 0)) {
-            hits = true;
-          }
-        }
+  if (oppBar === 1) {
+    const entryDist = opp === 0 ? 25 - p : p;
+    if (entryDist >= 1 && entryDist <= 6) {
+      // Direct bar shot hits on 11/36; add approximate board-entry combo chance
+      return 12 / 36;
+    }
+    // Needs to enter on some d1 in 1..6, then hit p with d2
+    let openEntries = 0;
+    let ways = 0;
+    for (let d1 = 1; d1 <= 6; d1++) {
+      const ep = opp === 0 ? 25 - d1 : d1;
+      if (board[ep - 1]! * oppSign >= -1) {
+        openEntries++;
+        const d2 = opp === 0 ? ep - p : p - ep;
+        if (d2 >= 1 && d2 <= 6) ways += d1 === d2 ? 1 : 2;
       }
-    } else {
-      // oppBar === 0
-      const canSingle = (d: number): boolean => {
-        const src = opp === 0 ? p + d : p - d;
-        return src >= 1 && src <= 24 && board[src - 1]! * oppSign > 0;
-      };
-      if (canSingle(d1) || canSingle(d2)) {
-        hits = true;
-      } else if (!isDouble) {
-        // Combo hit d1 + d2 from src
-        const src = opp === 0 ? p + d1 + d2 : p - d1 - d2;
+    }
+    if (openEntries > 0) {
+      for (let d2 = 1; d2 <= 6; d2++) {
+        const src = opp === 0 ? p + d2 : p - d2;
         if (src >= 1 && src <= 24 && board[src - 1]! * oppSign > 0) {
-          const mid1 = opp === 0 ? src - d1 : src + d1;
-          const mid2 = opp === 0 ? src - d2 : src + d2;
-          if (board[mid1 - 1]! * oppSign >= -1 || board[mid2 - 1]! * oppSign >= -1) {
-            hits = true;
-          }
-        }
-      } else {
-        // Doubles: 2d, 3d, 4d from a single checker if intermediate points are open
-        for (let mult = 2; mult <= 4 && !hits; mult++) {
-          const src = opp === 0 ? p + d1 * mult : p - d1 * mult;
-          if (src >= 1 && src <= 24 && board[src - 1]! * oppSign > 0) {
-            let clear = true;
-            for (let step = 1; step < mult; step++) {
-              const mid = opp === 0 ? src - d1 * step : src + d1 * step;
-              if (board[mid - 1]! * oppSign < -1) {
-                clear = false;
-                break;
-              }
-            }
-            if (clear) hits = true;
-          }
+          ways += Math.min(2, openEntries);
         }
       }
     }
-
-    if (hits) ways += isDouble ? 1 : 2;
+    return Math.min(36, ways) / 36;
   }
 
-  return ways / 36;
+  // oppBar === 0: count distinct direct hit faces (1..6) using combinatorial formula 36 - (6 - k)^2
+  let directCount = 0;
+  for (let d = 1; d <= 6; d++) {
+    const src = opp === 0 ? p + d : p - d;
+    if (src >= 1 && src <= 24 && board[src - 1]! * oppSign > 0) directCount++;
+  }
+  let ways = 36 - (6 - directCount) * (6 - directCount);
+
+  // Combo/double hits from distances 7..12 (if at least one intermediate point is open)
+  for (let d = 7; d <= 12; d++) {
+    const src = opp === 0 ? p + d : p - d;
+    if (src < 1 || src > 24 || board[src - 1]! * oppSign <= 0) continue;
+    // Check if an intermediate step is open (approx: midpoint or 6-step)
+    const midA = opp === 0 ? src - 6 : src + 6;
+    const midB = opp === 0 ? p + 6 : p - 6;
+    if ((midA >= 1 && midA <= 24 && board[midA - 1]! * oppSign >= -1) ||
+        (midB >= 1 && midB <= 24 && board[midB - 1]! * oppSign >= -1)) {
+      ways += d === 7 ? 6 : d === 8 ? 5 : d === 9 ? 4 : d === 10 ? 3 : d === 11 ? 2 : 2;
+    }
+  }
+
+  return Math.min(36, ways) / 36;
 }
 
 /** Positional score for `seat` alone (used in zero-sum `evaluateBoard = score(s) - score(opp)`). */
@@ -290,7 +260,12 @@ function chooseHardPlay(plays: CompletePlay[], seat: Seat): CompletePlay {
   }));
   scored.sort((a, b) => b.eval0 - a.eval0);
 
-  const maxCandidates = Math.min(scored.length, 20);
+  // In a pure race with no contact, opponent's reply is independent of our move, so 1-ply reduces to 0-ply.
+  if (!hasContact(scored[0]!.play.board, scored[0]!.play.bar) && scored.every((s) => !hasContact(s.play.board, s.play.bar))) {
+    return scored[0]!.play;
+  }
+
+  const maxCandidates = Math.min(scored.length, 10);
   const opp = 1 - seat;
   const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const TIME_CAP_MS = 550;

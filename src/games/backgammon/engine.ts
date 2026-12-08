@@ -317,7 +317,6 @@ export function generateCompletePlays(
   const isDoubles = diceLeft.length > 1 && diceLeft.every((d) => d === diceLeft[0]);
   const leaves: CompletePlay[] = [];
   const visitedAtDepth = new Set<string>();
-  const leafKeys = new Set<string>();
 
   const dfs = (
     curBoard: number[],
@@ -327,11 +326,7 @@ export function generateCompletePlays(
     moves: BGStep[],
   ): void => {
     if (remDice.length === 0 || curOff[seat] === 15) {
-      const k = boardKey(curBoard, curBar, curOff);
-      if (!leafKeys.has(k)) {
-        leafKeys.add(k);
-        leaves.push({ moves, board: curBoard, bar: curBar, off: curOff });
-      }
+      leaves.push({ moves, board: curBoard, bar: curBar, off: curOff });
       return;
     }
 
@@ -361,11 +356,7 @@ export function generateCompletePlays(
     }
 
     if (!movedAny && moves.length > 0) {
-      const k = boardKey(curBoard, curBar, curOff);
-      if (!leafKeys.has(k)) {
-        leafKeys.add(k);
-        leaves.push({ moves, board: curBoard, bar: curBar, off: curOff });
-      }
+      leaves.push({ moves, board: curBoard, bar: curBar, off: curOff });
     }
   };
 
@@ -382,7 +373,17 @@ export function generateCompletePlays(
     if (larger.length > 0) valid = larger;
   }
 
-  return valid;
+  // Deduplicate unique resulting boards only AFTER enforcing maxLen and larger-die rules
+  const unique: CompletePlay[] = [];
+  const seen = new Set<string>();
+  for (const p of valid) {
+    const k = boardKey(p.board, p.bar, p.off);
+    if (!seen.has(k)) {
+      seen.add(k);
+      unique.push(p);
+    }
+  }
+  return unique;
 }
 
 export function legalSources(v: Pick<BGView, 'phase' | 'board' | 'bar' | 'off' | 'turn' | 'diceLeft'>): number[] {
