@@ -113,6 +113,7 @@ export interface TycoonLastMove {
   to: number;
   passedStart: boolean;
   sentToLockup: boolean;
+  rolled: boolean;
 }
 
 export type TycoonPhase = 'roll' | 'land' | 'auction' | 'manage' | 'trade';
@@ -446,6 +447,7 @@ function sendToLockup(s: TycoonState, seat: Seat, reason: string, d1 = 0, d2 = 0
       to: LOCKUP_SQ,
       passedStart: false,
       sentToLockup: true,
+      rolled: d1 > 0,
     },
     log: pushLog(s.log, reason),
     moves: s.moves + 1,
@@ -621,6 +623,7 @@ function advanceAndLand(
       to,
       passedStart,
       sentToLockup: false,
+      rolled: true,
     },
     moves: s.moves + 1,
     log: salaryNote ? pushLog(s.log, `${s.names[seat]} passed Start${salaryNote}`) : s.log,
@@ -1043,6 +1046,7 @@ export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = 0): Tyc
             to: LOCKUP_SQ,
             passedStart: false,
             sentToLockup: false,
+            rolled: true,
           },
           moves: withRng.moves + 1,
           log: pushLog(withRng.log, `${withRng.names[seat]} rolled ${d1}+${d2} (still in Lock-up ${nextTries}/3)`),
@@ -1247,6 +1251,7 @@ export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = 0): Tyc
               to: eff.target,
               passedStart: passed,
               sentToLockup: false,
+              rolled: false,
             },
             moves: cleared.moves + 1,
           };
@@ -1269,6 +1274,7 @@ export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = 0): Tyc
               to,
               passedStart: false,
               sentToLockup: false,
+              rolled: false,
             },
             moves: cleared.moves + 1,
           };
@@ -1299,6 +1305,7 @@ export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = 0): Tyc
               to: target,
               passedStart: passed,
               sentToLockup: false,
+              rolled: false,
             },
             moves: cleared.moves + 1,
           };
@@ -1638,7 +1645,13 @@ export function parseView(x: unknown): TycoonView | null {
     if (!isInt(lastMove.seat, 0, n - 1) || !isInt(lastMove.d1, 1, 6) || !isInt(lastMove.d2, 1, 6)) return null;
     if (!isInt(lastMove.from, 0, 39) || !isInt(lastMove.to, 0, 39)) return null;
     if (!isIntArray(lastMove.path, null, 0, 39) || lastMove.path.length > 42) return null;
-    if (typeof lastMove.passedStart !== 'boolean' || typeof lastMove.sentToLockup !== 'boolean') return null;
+    if (
+      typeof lastMove.passedStart !== 'boolean' ||
+      typeof lastMove.sentToLockup !== 'boolean' ||
+      typeof lastMove.rolled !== 'boolean'
+    ) {
+      return null;
+    }
   }
 
   const checkCard = (c: unknown): boolean =>

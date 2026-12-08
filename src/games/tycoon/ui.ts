@@ -1030,9 +1030,10 @@ export function createUI(ctx: UICtx<TycoonAction, TycoonSettings>): GameUI<Tycoo
       pendingMoveAnim = false;
       const m = v.lastMove;
       const key = `pawn:${m.seat}`;
+      const startDelay = m.rolled ? 620 : 0;
       if (m.sentToLockup) {
         motion.path(key, [squareCenter(bx, by, size, m.from), { ...squareCenter(bx, by, size, LOCKUP_SQ), dur: 440, hop: 0 }], 140, {
-          delay: 620,
+          delay: startDelay,
           now,
         });
         trackedHopKey = null;
@@ -1042,7 +1043,7 @@ export function createUI(ctx: UICtx<TycoonAction, TycoonSettings>): GameUI<Tycoo
         for (const sq of m.path) {
           pts.push({ ...squareCenter(bx, by, size, sq), dur: stepDur, hop: Math.max(4, size * 0.015) });
         }
-        motion.path(key, pts, stepDur, { delay: 620, now });
+        motion.path(key, pts, stepDur, { delay: startDelay, now });
         trackedHopKey = key;
         trackedHopCount = m.path.length;
         lastHopStep = 0;
@@ -1550,9 +1551,11 @@ export function createUI(ctx: UICtx<TycoonAction, TycoonSettings>): GameUI<Tycoo
   return {
     update(v, vViewer, act) {
       if (lastMoves >= 0 && v.moves > lastMoves && v.lastMove) {
-        dice1.start(v.lastMove.d1, performance.now(), 600);
-        dice2.start(v.lastMove.d2, performance.now(), 600);
-        ctx.sound('dice');
+        if (v.lastMove.rolled) {
+          dice1.start(v.lastMove.d1, performance.now(), 600);
+          dice2.start(v.lastMove.d2, performance.now(), 600);
+          ctx.sound('dice');
+        }
         pendingMoveAnim = true;
         if (v.lastMove.sentToLockup) ctx.sound('error');
       } else if (lastMoves < 0 || v.moves < lastMoves) {
@@ -1562,7 +1565,8 @@ export function createUI(ctx: UICtx<TycoonAction, TycoonSettings>): GameUI<Tycoo
         trackedHopKey = null;
       }
 
-      if (view && v.cash[vViewer ?? v.turn]! > view.cash[vViewer ?? v.turn]!) {
+      const soundSeat = vViewer ?? v.turn;
+      if (view && (vViewer !== null || v.turn === view.turn) && v.cash[soundSeat]! > view.cash[soundSeat]!) {
         ctx.sound('chip');
       }
 
