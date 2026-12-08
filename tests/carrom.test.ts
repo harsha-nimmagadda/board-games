@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import game from '../src/games/carrom';
 import {
   DEFAULT_SETTINGS,
+  MAX_DRY_SHOTS,
   applyStrike,
   countRemaining,
   init,
@@ -31,7 +32,6 @@ import {
 } from '../src/games/carrom/physics';
 import { makeRng } from '../src/games/rng';
 import type { BotLevel, PlayerInfo } from '../src/games/types';
-import { MatchRunner } from '../src/shell/runner';
 
 const players = (n: number, bot?: BotLevel): PlayerInfo[] =>
   Array.from({ length: n }, (_, i) => ({
@@ -61,13 +61,6 @@ function stateWith(overrides: Partial<CarromState>, stOverrides: Partial<CarromS
 function aimAngleSide0(x: number, tx: number, ty: number): number {
   const sy = 1 - BASELINE_OFFSET;
   return Math.atan2(tx - x, sy - ty);
-}
-
-async function playWithCap(r: MatchRunner, maxShots = 400): Promise<void> {
-  for (let i = 0; i < maxShots * 4 && !r.over; i++) {
-    await Promise.resolve();
-    if ((r.state as CarromState).moves >= maxShots) break;
-  }
 }
 
 describe('carrom physics', () => {
@@ -553,16 +546,71 @@ describe('carrom rules & engine', () => {
 });
 
 describe('carrom bots', () => {
-  it('completes 2-player and 4-player bot games within shot cap', async () => {
-    for (const n of [2, 4]) {
-      const r = new MatchRunner(game, players(n, 'normal'), { match: 'one' }, { manual: true });
-      await playWithCap(r, 350);
-      expect(r.over).toBe(true);
-      const sum = r.summary();
-      expect(sum.outcome).not.toBeNull();
-      expect(sum.outcome!.winners.length).toBe(n === 2 ? 1 : 2);
-      r.stop();
+  /** Play one all-bot board to the end with fixed seeds; returns shots used and the final state. */
+  function playBotBoard(n: number, seed: number, cap = 350): { shots: number; s: CarromState } {
+    let s = init(players(n, 'normal'), { match: 'one', queenCover: true, aimGuide: 'long' }, seed);
+    const rng = makeRng(seed * 7);
+    let shots = 0;
+    while (!s.over && shots < cap) {
+      const act = game.engine.bot(s, s.turn, 'normal', rng, 0);
+      expect(act).not.toBeNull();
+      const next = game.engine.apply(s, s.turn, act!, 0);
+      expect(next).not.toBeNull();
+      s = next!;
+      shots++;
     }
+    return { shots, s };
+  }
+
+  it('completes 2-player and 4-player bot games within shot cap (fixed seeds)', () => {
+    for (const n of [2, 4]) {
+      for (const seed of [1, 2, 3]) {
+        const { shots, s } = playBotBoard(n, seed);
+        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
+        const sum = game.engine.summary(game.engine.view(s, null));
+        expect(sum.outcome).not.toBeNull();
+        expect(sum.outcome!.winners.length).toBe(n === 2 ? 1 : 2);
+      }
+    }
+  });
+
+  // Seeds 1..150 (2p and 4p) all finish; the full sweep takes minutes, so CI keeps the seeds that used to stall
+  // (late-board pieces resting on cushions) plus a spread of others. Run with CARROM_FULL=1 for the whole range.
+  it('regression: formerly stuck boards finish within 350 shots', () => {
+    const full = process.env.CARROM_FULL === '1';
+    const seeds2 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 28, 42, 66, 109, 126, 128, 144];
+    const seeds4 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 42, 66];
+    for (const [n, seeds] of [[2, seeds2], [4, seeds4]] as const) {
+      for (const seed of seeds) {
+        const { shots, s } = playBotBoard(n, seed);
+        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
+      }
+    }
+  }, 120000);
+
+  it('bot always aims to touch one of its own pieces when pieces rest on cushions', () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 1, 0.73, 0.88); // white, on the bottom cushion
+    withPiece(pieces, 10, 0.96, 0.13); // black on right cushion
+    withPiece(pieces, 11, 0.74, 0.04);
+    const s = stateWith({ pieces, turn: 0 });
+    const act = game.engine.bot(s, 0, 'normal', makeRng(1), 0)!;
+    const res = simulateShot(s.pieces, { x: act.x, angle: act.angle, power: act.power }, 0);
+    const white = res.pieces.find((p) => p.id === 1)!;
+    expect(Math.hypot(white.x - 0.73, white.y - 0.88) > 0.004 || white.pocketed).toBe(true);
+  });
+
+  it('safety net: a board with no pocketing for MAX_DRY_SHOTS shots is awarded by pieces left', () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 1, 0.3, 0.3);
+    withPiece(pieces, 2, 0.4, 0.3);
+    withPiece(pieces, 10, 0.7, 0.3);
+    const s = stateWith({ pieces, turn: 0, dryShots: MAX_DRY_SHOTS - 1 });
+    const next = game.engine.apply(s, 0, { t: 'strike', x: 0.5, angle: 0, power: 0.2 }, 0)!;
+    expect(next.over).toBe(true);
+    expect(next.lastShot!.stalemate).toBe(true);
+    expect(next.lastShot!.boardWonBy).toBe(1); // black has fewer pieces left
+    expect(game.rules.join(' ')).toContain(String(MAX_DRY_SHOTS));
   });
 
   it('hard bot decisions stay fast (< 300ms) and hard beats easy across seeded games', () => {

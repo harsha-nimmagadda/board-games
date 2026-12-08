@@ -285,9 +285,46 @@ function evaluateSim(
       }
     }
     score += Math.max(0, 4 - minPocketDist * 4);
+
+    // Progress: own/queen pieces must actually be moved, ideally toward a pocket and off the cushions.
+    const prog = progressOf(s, res, myColor);
+    score += prog.score;
   }
 
   return score;
+}
+
+const nearestPocketDist = (x: number, y: number): number => {
+  let m = 99;
+  for (const pk of POCKETS) {
+    const d = Math.hypot(x - pk.x, y - pk.y);
+    if (d < m) m = d;
+  }
+  return m;
+};
+
+/** How much a shot moved the player's own pieces (and queen) toward pockets. `moved` is the largest displacement. */
+function progressOf(
+  s: CarromState,
+  res: ReturnType<typeof simulateShot>,
+  myColor: PieceKind,
+): { moved: number; score: number } {
+  let moved = 0;
+  let gain = 0;
+  for (let i = 0; i < s.pieces.length; i++) {
+    const b = s.pieces[i]!;
+    if (b.pocketed || (b.kind !== myColor && b.kind !== 'queen')) continue;
+    const a = res.pieces[i]!;
+    if (a.pocketed) continue;
+    const disp = Math.hypot(a.x - b.x, a.y - b.y);
+    if (disp > moved) moved = disp;
+    const cushionBefore = Math.min(b.x, 1 - b.x, b.y, 1 - b.y);
+    const cushionAfter = Math.min(a.x, 1 - a.x, a.y, 1 - a.y);
+    const g = nearestPocketDist(b.x, b.y) - nearestPocketDist(a.x, a.y) + Math.min(0.05, cushionAfter - cushionBefore);
+    if (g > 0) gain += g;
+  }
+  const contact = moved > 0.004;
+  return { moved, score: (contact ? 8 : -40) + Math.min(moved, 0.3) * 20 + Math.min(gain, 0.5) * 40 };
 }
 
 function easyMove(s: CarromState, seat: Seat, rng: Rng): CarromAction | null {
@@ -332,11 +369,81 @@ function easyMove(s: CarromState, seat: Seat, rng: Rng): CarromAction | null {
   return { t: 'strike', x: bestX, angle: noisyAngle, power: noisyPower };
 }
 
+/** Wide pool of contact-seeking candidates: banks, pushes around a piece, side/thumb shots. */
+function buildContactCandidates(s: CarromState, seat: Seat, level: 'normal' | 'hard'): Candidate[] {
+  const side = seatToSide(seat, s.names.length);
+  const team = (seat % 2) as 0 | 1;
+  const myColor: PieceKind = team === 0 ? 'white' : 'black';
+  const xs = sampleBaselineXs(s.pieces, side, 7);
+  const out: Candidate[] = [];
+  if (xs.length === 0) return out;
+  const targets = s.pieces.filter((p) => !p.pocketed && (p.kind === myColor || p.kind === 'queen'));
+  const impactDist = PIECE_R + STRIKER_R;
+  const lo = STRIKER_R;
+  const hi = 1 - STRIKER_R;
+  const nGhost = 12;
+  const seen = new Set<string>();
+
+  const push = (x: number, tx: number, ty: number, power: number, geoScore: number): void => {
+    const sPos = localToBoardPoint(x, 1 - BASELINE_OFFSET, side);
+    const { angle } = aimAtBoardPoint(sPos.x, sPos.y, tx, ty, side);
+    if (Math.abs(angle) > MAX_STRIKE_ANGLE) return;
+    const key = `${x.toFixed(3)}|${angle.toFixed(3)}|${power.toFixed(2)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ x, angle, power, geoScore });
+  };
+
+  for (const t of targets) {
+    for (let k = 0; k < nGhost; k++) {
+      const a = (k / nGhost) * Math.PI * 2;
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      const gx = t.x + dx * impactDist;
+      const gy = t.y + dy * impactDist;
+      if (gx < lo || gx > hi || gy < lo || gy > hi) continue;
+      // Striker arrives at the ghost spot; the piece is pushed along (-dx,-dy).
+      let dir = -1e9;
+      for (const pk of POCKETS) {
+        const px = pk.x - t.x;
+        const py = pk.y - t.y;
+        const d = Math.hypot(px, py);
+        dir = Math.max(dir, (-dx * px - dy * py) / d - d * 0.3);
+      }
+      for (const x of xs) {
+        const sPos = localToBoardPoint(x, 1 - BASELINE_OFFSET, side);
+        const dist = Math.hypot(gx - sPos.x, gy - sPos.y);
+        const pw = clamp(0.5 + dist * 0.3, 0.45, 0.95);
+        push(x, gx, gy, pw, dir);
+        if (level === 'hard') push(x, gx, gy, clamp(pw * 0.7, 0.3, 0.8), dir - 0.05);
+      }
+      // Bank the striker off a cushion into the ghost spot.
+      for (let w = 0; w < 4; w++) {
+        const rx = w === 0 ? 2 * lo - gx : w === 1 ? 2 * hi - gx : gx;
+        const ry = w === 2 ? 2 * lo - gy : w === 3 ? 2 * hi - gy : gy;
+        for (const x of [xs[0]!, xs[xs.length >> 1]!, xs[xs.length - 1]!]) {
+          push(x, rx, ry, 0.85, dir - 0.4);
+        }
+      }
+    }
+    // Bank the piece itself: aim straight at its mirror image over each cushion.
+    for (let w = 0; w < 4; w++) {
+      const rx = w === 0 ? 2 * lo - t.x : w === 1 ? 2 * hi - t.x : t.x;
+      const ry = w === 2 ? 2 * lo - t.y : w === 3 ? 2 * hi - t.y : t.y;
+      for (const x of [xs[0]!, xs[xs.length >> 1]!, xs[xs.length - 1]!]) push(x, rx, ry, 0.8, -0.8);
+    }
+  }
+  out.sort((a, b) => b.geoScore - a.geoScore);
+  return out;
+}
+
 export function botMove(s: CarromState, seat: Seat, level: BotLevel, rng: Rng): CarromAction | null {
   if (s.over || s.turn !== seat) return null;
   if (level === 'easy') return easyMove(s, seat, rng);
 
   const side = seatToSide(seat, s.names.length);
+  const team = (seat % 2) as 0 | 1;
+  const myColor: PieceKind = team === 0 ? 'white' : 'black';
   const candidates = buildCandidates(s, seat, level);
   if (candidates.length === 0) return null;
 
@@ -345,14 +452,31 @@ export function botMove(s: CarromState, seat: Seat, level: BotLevel, rng: Rng): 
 
   let best = candidates[0]!;
   let bestScore = -Infinity;
+  let bestMoved = 0;
+  let bestPocketed = false;
 
-  for (let i = 0; i < evalCount; i++) {
-    const c = candidates[i]!;
+  const tryCandidate = (c: Candidate): void => {
     const res = simulateShot(s.pieces, { x: c.x, angle: c.angle, power: c.power }, side);
     const sc = evaluateSim(s, seat, res) + c.geoScore * 0.5;
     if (sc > bestScore) {
       bestScore = sc;
       best = c;
+      bestMoved = progressOf(s, res, myColor).moved;
+      bestPocketed = res.pocketedOrder.some((e) => e.kind === myColor || e.kind === 'queen');
+    }
+  };
+
+  for (let i = 0; i < evalCount; i++) tryCandidate(candidates[i]!);
+
+  // No shot sank anything and none even moved a piece of ours: widen the search with contact-seeking shots.
+  if (!bestPocketed && bestMoved <= 0.004) {
+    const extra = buildContactCandidates(s, seat, level);
+    const cap = level === 'hard' ? 60 : 40;
+    for (let i = 0; i < Math.min(cap, extra.length); i++) {
+      tryCandidate(extra[i]!);
+      if (bestPocketed || bestMoved > 0.02) {
+        if (i >= 12) break;
+      }
     }
   }
 

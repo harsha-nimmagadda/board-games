@@ -32,6 +32,9 @@ export interface CarromSettings {
   aimGuide: AimGuideMode;
 }
 
+/** A board ends when this many consecutive shots pocket nothing (by anyone); see the rules text. */
+export const MAX_DRY_SHOTS = 60;
+
 export const DEFAULT_SETTINGS: CarromSettings = {
   match: 'one',
   queenCover: true,
@@ -59,6 +62,8 @@ export interface CarromLastShot {
   queenEvent: 'pocketed' | 'covered' | 'returned' | null;
   boardWonBy: (0 | 1) | null;
   boardPoints: number;
+  /** True when the board was ended by the no-pocket safety net (MAX_DRY_SHOTS). */
+  stalemate?: boolean;
 }
 
 export interface CarromState {
@@ -71,6 +76,8 @@ export interface CarromState {
   queenHolder: 0 | 1 | null;
   lastShot: CarromLastShot | null;
   moves: number;
+  /** Consecutive shots on this board with no piece pocketed. */
+  dryShots: number;
   over: boolean;
   winningTeam: 0 | 1 | 'draw' | null;
   settings: CarromSettings;
@@ -160,6 +167,7 @@ export function init(players: PlayerInfo[], st: CarromSettings, seed: number): C
     queenHolder: null,
     lastShot: null,
     moves: 0,
+    dryShots: 0,
     over: false,
     winningTeam: null,
     settings,
@@ -284,6 +292,16 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
     boardWonBy = (1 - team) as 0 | 1;
   }
 
+  // 4b. Safety net: too many consecutive shots with nothing pocketed ends the board.
+  const anyPocketed = pocketedKinds.some((k) => k !== 'striker');
+  const dryShots = anyPocketed ? 0 : s.dryShots + 1;
+  let stalemate = false;
+  if (boardWonBy === null && dryShots >= MAX_DRY_SHOTS) {
+    stalemate = true;
+    if (remMy !== remOpp) boardWonBy = remMy < remOpp ? team : ((1 - team) as 0 | 1);
+    else boardWonBy = queenHolder !== null ? queenHolder : 0;
+  }
+
   const teamScores: [number, number] = [s.teamScores[0], s.teamScores[1]];
   let boardPoints = 0;
   let over = false;
@@ -292,6 +310,7 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
   let nextPieces = pieces;
   let nextQueenState: QueenState = queenState;
   let nextQueenHolder: 0 | 1 | null = queenHolder;
+  let nextDry = dryShots;
   let nextTurn: Seat;
   let continueTurn = false;
 
@@ -318,6 +337,7 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
     if (!over) {
       nextBoard = s.board + 1;
       nextPieces = createInitialPieces();
+      nextDry = 0;
       nextQueenState = 'on-board';
       nextQueenHolder = null;
       nextTurn = (nextBoard - 1) % n;
@@ -349,8 +369,10 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
       queenEvent,
       boardWonBy,
       boardPoints,
+      ...(stalemate ? { stalemate: true } : {}),
     },
     moves: s.moves + 1,
+    dryShots: nextDry,
     over,
     winningTeam,
   };
@@ -367,6 +389,7 @@ export function view(s: CarromState): CarromView {
     queenHolder: s.queenHolder,
     lastShot: s.lastShot,
     moves: s.moves,
+    dryShots: s.dryShots,
     over: s.over,
     winningTeam: s.winningTeam,
     settings: s.settings,
@@ -407,6 +430,7 @@ export function parseView(x: unknown): CarromView | null {
   if (queenState === 'on-board' && queenHolder !== null) return null;
   if (queenState !== 'on-board' && queenHolder !== 0 && queenHolder !== 1) return null;
 
+  if (x.dryShots !== undefined && !isInt(x.dryShots, 0, MAX_DRY_SHOTS)) return null;
   if (!isInt(moves, 0, 1e7) || typeof over !== 'boolean') return null;
   if (winningTeam !== null && winningTeam !== 0 && winningTeam !== 1 && winningTeam !== 'draw') return null;
   if (over && winningTeam === null) return null;
@@ -474,7 +498,9 @@ export function summary(v: CarromView): ViewSummary {
   if (ls) {
     const who = v.names[ls.seat] ?? '?';
     if (ls.boardWonBy !== null) {
-      status = `${sideLabel(ls.boardWonBy)} won the board (+${ls.boardPoints} pts)`;
+      status = ls.stalemate
+        ? `Stalemate: ${MAX_DRY_SHOTS} shots with no pocket · ${sideLabel(ls.boardWonBy)} takes the board (+${ls.boardPoints} pts)`
+        : `${sideLabel(ls.boardWonBy)} won the board (+${ls.boardPoints} pts)`;
     } else if (ls.foul) {
       status = `${who} pocketed the striker · foul!`;
     } else if (ls.queenEvent === 'covered') {
