@@ -1,14 +1,12 @@
 /**
- * Table layout helper for card-game UIs: a canvas (TableCanvas with the felt static layer) filling the play area,
- * plus a DOM action bar under it for buttons (Fold / Call / Raise, Draw, Show, Sort...).
- * Buttons are real <button>s so they are accessible and big enough on phones.
+ * Table layout helper for board-game UIs: a canvas (`TableCanvas` with the theme's static background +
+ * optional `staticDraw` board layer) filling the play area, plus an accessible DOM `ActionBar` under it.
  *
- *   const t = new CardTable(ctx.mount, draw);
- *   t.bar.set([{ label: 'Fold', onClick: ... }, { label: 'Call 20', primary: true, onClick: ... }]);
- *   t.bar.set([]);  // hides the bar contents (keeps its height stable)
+ *   const t = new BoardTable(ctx.mount, draw, { theme: PLAY, staticDraw });
+ *   t.bar.set([{ label: 'Roll', primary: true, onClick: ... }]);
  */
-import { TableCanvas, type DrawFn } from './canvas';
-import { drawFelt } from './render';
+import { TableCanvas, type DrawFn, type StaticFn } from './canvas';
+import { WOOD, type Theme } from './theme';
 
 export interface BarButton {
   label: string;
@@ -25,7 +23,7 @@ export interface SliderSpec {
   max: number;
   step: number;
   value: number;
-  /** Label for the current value, e.g. v => `Raise to ${v}`. */
+  /** Label for the current value, e.g. v => `Bid ${v}`. */
   format: (v: number) => string;
   onChange?: (v: number) => void;
 }
@@ -37,20 +35,24 @@ export class ActionBar {
   private slider: HTMLInputElement | null = null;
   private sig = '';
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, theme?: Theme) {
     this.el = document.createElement('div');
-    this.el.className = 'card-bar';
+    this.el.className = 'board-bar';
+    if (theme?.barBg) this.el.style.background = theme.barBg;
     this.sliderRow = document.createElement('div');
-    this.sliderRow.className = 'card-bar-slider';
+    this.sliderRow.className = 'board-bar-slider';
     this.row = document.createElement('div');
-    this.row.className = 'card-bar-row';
+    this.row.className = 'board-bar-row';
     this.el.append(this.sliderRow, this.row);
     parent.append(this.el);
   }
 
   /** Replace the buttons (no-op if nothing changed, so it is cheap to call on every update). */
   set(buttons: BarButton[], slider?: SliderSpec | null): void {
-    const sig = JSON.stringify([buttons.map((b) => [b.label, b.primary, b.danger, b.disabled]), slider ? [slider.min, slider.max, slider.step] : null]);
+    const sig = JSON.stringify([
+      buttons.map((b) => [b.label, b.primary, b.danger, b.disabled]),
+      slider ? [slider.min, slider.max, slider.step] : null,
+    ]);
     // Handlers close over fresh state, so always rebind them; only rebuild the DOM when the look changed.
     if (sig === this.sig) {
       const els = this.row.querySelectorAll('button');
@@ -78,7 +80,7 @@ export class ActionBar {
     this.slider = null;
     if (slider) {
       const out = document.createElement('span');
-      out.className = 'card-bar-value';
+      out.className = 'board-bar-value';
       const inp = document.createElement('input');
       inp.type = 'range';
       inp.min = String(slider.min);
@@ -102,42 +104,45 @@ export class ActionBar {
   }
 }
 
-export class CardTable {
+export interface BoardTableOpts {
+  theme?: Theme;
+  /** Game-specific static board layer painted on top of `theme.bg` in the same cached static pass. */
+  staticDraw?: StaticFn;
+  /** Alias for `staticDraw`. */
+  drawStatic?: StaticFn;
+  /** Alias for `staticDraw`. */
+  background?: StaticFn;
+}
+
+export interface BoardTableConfig extends BoardTableOpts {
+  draw: DrawFn;
+}
+
+export class BoardTable {
   readonly wrap: HTMLDivElement;
   readonly pc: TableCanvas;
   readonly bar: ActionBar;
+  readonly theme: Theme;
 
-  constructor(mount: HTMLElement, draw: DrawFn, o: { drawStatic?: (g: CanvasRenderingContext2D, w: number, h: number) => void } = {}) {
-    ensureStyle();
+  constructor(mount: HTMLElement, drawOrConfig: DrawFn | BoardTableConfig, opts: BoardTableOpts = {}) {
+    const cfg: BoardTableOpts & { draw: DrawFn } =
+      typeof drawOrConfig === 'function' ? { ...opts, draw: drawOrConfig } : drawOrConfig;
+    this.theme = cfg.theme ?? WOOD;
+    const boardStatic = cfg.staticDraw ?? cfg.drawStatic ?? cfg.background;
+    const combinedStatic: StaticFn = (g, w, h) => {
+      this.theme.bg(g, w, h);
+      boardStatic?.(g, w, h);
+    };
+
     this.wrap = document.createElement('div');
-    this.wrap.className = 'card-wrap';
+    this.wrap.className = 'board-wrap';
     mount.append(this.wrap);
-    this.pc = new TableCanvas(this.wrap, draw, o.drawStatic ?? drawFelt);
-    this.bar = new ActionBar(this.wrap);
+    this.pc = new TableCanvas(this.wrap, cfg.draw, combinedStatic);
+    this.bar = new ActionBar(this.wrap, this.theme);
   }
 
   destroy(): void {
     this.pc.destroy();
     this.wrap.remove();
   }
-}
-
-let styled = false;
-function ensureStyle(): void {
-  if (styled || typeof document === 'undefined') return;
-  styled = true;
-  const s = document.createElement('style');
-  s.textContent = `
-.card-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
-.card-wrap > .table-box { flex: 1 1 0; height: auto; min-height: 0; }
-.card-bar { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
-  background: linear-gradient(rgba(4,24,15,.0), rgba(4,24,15,.85) 30%); min-height: 54px; }
-.card-bar-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
-.card-bar-row .btn { min-width: 84px; }
-.card-bar-slider { display: none; align-items: center; gap: 10px; justify-content: center; }
-.card-bar.has-slider .card-bar-slider { display: flex; }
-.card-bar-slider input[type=range] { flex: 1; max-width: 320px; accent-color: #e8b64c; }
-.card-bar-value { min-width: 110px; font-weight: 700; color: #e8b64c; }
-`;
-  document.head.append(s);
 }

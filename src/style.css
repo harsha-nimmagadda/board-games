@@ -1,13 +1,13 @@
 :root {
-  --bg: #063d27;
-  --bg-2: #0b5d3b;
-  --panel: rgba(8, 30, 20, .85);
-  --panel-2: rgba(14, 48, 32, .92);
-  --input-bg: rgba(4, 18, 12, .88);
+  --bg: #23140b;
+  --bg-2: #3b2213;
+  --panel: rgba(33, 19, 11, .86);
+  --panel-2: rgba(52, 31, 18, .93);
+  --input-bg: rgba(18, 10, 6, .88);
   --border: #c9a44c;
   --border-soft: rgba(201, 164, 76, .35);
   --text: #f3ead3;
-  --dim: #b9c4b5;
+  --dim: #c7b8a5;
   --accent: #e8b64c;
   --accent-ink: #1b1405;
   --danger: #ef4444;
@@ -23,9 +23,9 @@ html, body { margin: 0; height: 100%; }
 body {
   background-color: var(--bg);
   background-image:
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, .016) 0 1px, transparent 1px 4px),
-    repeating-linear-gradient(-45deg, rgba(0, 0, 0, .045) 0 1px, transparent 1px 4px),
-    radial-gradient(ellipse at 50% 30%, #0d6a43 0%, var(--bg-2) 44%, var(--bg) 100%);
+    repeating-linear-gradient(90deg, rgba(255, 220, 175, .018) 0 1px, transparent 1px 18px),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, .05) 0 1px, transparent 1px 64px),
+    radial-gradient(ellipse at 50% 30%, #4d2c19 0%, var(--bg-2) 44%, var(--bg) 100%);
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
@@ -43,8 +43,8 @@ button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 h1, h2, h3 { margin: 0; font-family: var(--font-display); letter-spacing: .03em; }
 html.modal-open body { overflow: hidden; }
-select option { background: #081e14; color: var(--text); }
-::placeholder { color: rgba(185, 196, 181, .58); }
+select option { background: #23140b; color: var(--text); }
+::placeholder { color: rgba(199, 184, 165, .58); }
 
 /* ---- buttons ---- */
 .btn {
@@ -180,13 +180,13 @@ select option { background: #081e14; color: var(--text); }
 
 /* ---- modals ---- */
 .backdrop {
-  position: fixed; inset: 0; z-index: 40; background: rgba(2, 12, 8, .65); backdrop-filter: blur(3px);
+  position: fixed; inset: 0; z-index: 40; background: rgba(12, 7, 3, .65); backdrop-filter: blur(3px);
   display: flex; align-items: center; justify-content: center;
   padding: 16px; animation: fade .15s ease-out;
 }
 .modal {
   width: min(560px, 100%); max-height: min(88dvh, 760px); display: flex; flex-direction: column;
-  background: rgba(8, 30, 20, .94); border: 1px solid var(--border); border-radius: 18px;
+  background: rgba(33, 19, 11, .95); border: 1px solid var(--border); border-radius: 18px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
   animation: pop-in .18s ease-out;
 }
@@ -218,7 +218,7 @@ select option { background: #081e14; color: var(--text); }
 }
 .toast {
   display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px;
-  background: rgba(8, 30, 20, .94); color: var(--text);
+  background: rgba(33, 19, 11, .95); color: var(--text);
   border: 1px solid var(--border); border-left: 4px solid var(--accent); font-weight: 600; font-size: .9rem;
   animation: toast-in .2s ease-out; transition: opacity .3s, transform .3s; box-shadow: 0 10px 26px rgba(0, 0, 0, .45);
 }
@@ -290,9 +290,23 @@ select option { background: #081e14; color: var(--text); }
 .stage canvas.board { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .table-box { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; align-self: stretch; width: 100%; height: 100%; }
 .table-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.board-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
+.board-wrap > .table-box { flex: 1 1 0; height: auto; min-height: 0; }
+.board-bar {
+  flex: none; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  background: linear-gradient(rgba(28, 15, 8, 0), rgba(24, 13, 7, .85) 30%);
+  min-height: 54px;
+}
+.board-bar-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.board-bar-row .btn { min-width: 84px; }
+.board-bar-slider { display: none; align-items: center; gap: 10px; justify-content: center; }
+.board-bar.has-slider .board-bar-slider { display: flex; }
+.board-bar-slider input[type=range] { flex: 1; max-width: 320px; accent-color: #e8b64c; }
+.board-bar-value { min-width: 110px; font-weight: 700; color: #e8b64c; }
 .curtain {
   position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 16px;
-  background: radial-gradient(ellipse at 50% 35%, rgba(11, 93, 59, .97), rgba(6, 36, 24, .99));
+  background: radial-gradient(ellipse at 50% 35%, rgba(62, 36, 20, .97), rgba(24, 13, 7, .99));
 }
 .curtain-card {
   max-width: 420px; width: 100%; text-align: center; display: flex; flex-direction: column; gap: 12px;
@@ -359,7 +373,7 @@ select option { background: #081e14; color: var(--text); }
 .slot .ink-dot { background: var(--ink); }
 .slot-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .slot-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-.tag { font-size: .7rem; padding: 2px 7px; border-radius: 99px; background: rgba(16, 52, 35, .9); color: var(--dim); font-weight: 600; text-transform: capitalize; border: 1px solid rgba(201, 164, 76, .25); }
+.tag { font-size: .7rem; padding: 2px 7px; border-radius: 99px; background: rgba(48, 28, 16, .9); color: var(--dim); font-weight: 600; text-transform: capitalize; border: 1px solid rgba(201, 164, 76, .25); }
 .tag.dim { text-transform: none; }
 .tag.ok { background: rgba(232, 182, 76, .18); color: var(--accent); border-color: rgba(232, 182, 76, .45); }
 .tag.wait { background: rgba(245, 158, 11, .16); color: #fbbf24; border-color: rgba(245, 158, 11, .4); }
@@ -406,7 +420,7 @@ select option { background: #081e14; color: var(--text); }
 .chat.in-game {
   position: absolute; z-index: 20; right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom));
   width: min(340px, calc(100vw - 20px)); height: min(300px, 45dvh);
-  background: rgba(8, 30, 20, .95); backdrop-filter: blur(8px); display: none;
+  background: rgba(33, 19, 11, .95); backdrop-filter: blur(8px); display: none;
   box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
 }
 .chat.in-game.open { display: flex; }
