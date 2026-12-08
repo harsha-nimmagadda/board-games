@@ -48,7 +48,7 @@ const game: GameDef<PachisiState, PachisiAction, PachisiView, PachisiSettings> =
   rules: [
     'Throw 6 cowrie shells: mouths up give 25 (0 up), 10 (1 up), or 2–6 (2–6 up). Throws of 6, 10, and 25 grant another throw.',
     'Pieces enter from the centre (Charkoni) only on a grace throw (10 or 25 by default), and banked throws can be split across your pieces.',
-    'Travel down your middle column, anticlockwise around the outer track, then back up your middle column to Home by exact throw.',
+    'Travel down your middle column, anticlockwise around the outer track, then back up your middle column to Home by exact throw (you cannot stop 1 step short of Home).',
     'Capture opponents on unprotected squares to send them back to the centre and earn a bonus throw; the 12 crossed castles are safe.',
     'With 4 players and Teams ON, opposite seats partner up (Red + Yellow vs Green + Blue) and never capture each other.',
   ],

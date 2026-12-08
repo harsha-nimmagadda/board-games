@@ -9,7 +9,6 @@ import { CASTLE_TRACK_SET, isCastleProgress, isOnOuterTrack, progressToTrack } f
 import {
   arePartners,
   computeMove,
-  COWRIE_SCORES,
   legalMovesFor,
   partnerOf,
   type PachisiAction,
@@ -41,10 +40,10 @@ const TURN_HIT_PROB: Float64Array = (() => {
   }
   for (const b of BONUS_ROLLS) {
     const pb = SINGLE_PROB.get(b) ?? 0;
-    for (const v of COWRIE_SCORES) {
+    for (const [v, pv] of SINGLE_PROB) {
       const sum = b + v;
       if (sum < arr.length) {
-        arr[sum] = arr[sum]! + pb * (SINGLE_PROB.get(v) ?? 0);
+        arr[sum] = arr[sum]! + pb * pv;
       }
     }
   }

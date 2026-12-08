@@ -177,7 +177,8 @@ export function computeMove(
   if (from === 0 && !isGraceThrow(s.settings, roll)) return null;
 
   const to = from + roll;
-  if (to > 84) return null;
+  // Cannot stop 1 step short of Home (83) because 6 cowrie shells cannot roll 1.
+  if (to === 83 || to > 84) return null;
 
   const arm = s.arms[seat]!;
   const path: PachisiCell[] = [];
