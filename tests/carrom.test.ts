@@ -586,7 +586,7 @@ describe('carrom bots', () => {
         expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
       }
     }
-  }, 120000);
+  }, process.env.CARROM_FULL === '1' ? 900000 : 120000);
 
   it('bot always aims to touch one of its own pieces when pieces rest on cushions', () => {
     const pieces = emptyPieces();
