@@ -17,17 +17,17 @@ import { BLACK_SEAT_COLOR, createUI, RED_SEAT_COLOR } from './ui';
 const icon = `
   <rect x="10" y="10" width="80" height="80" rx="10" fill="#181414" stroke="#b91c1c" stroke-width="3.2"/>
   <rect x="16" y="16" width="34" height="34" fill="#f3e6cb"/>
-  <rect x="50" y="16" width="34" height="34" fill="#2e2322"/>
-  <rect x="16" y="50" width="34" height="34" fill="#2e2322"/>
+  <rect x="50" y="16" width="34" height="34" fill="#7d503b"/>
+  <rect x="16" y="50" width="34" height="34" fill="#7d503b"/>
   <rect x="50" y="50" width="34" height="34" fill="#f3e6cb"/>
   <!-- Red King Disc -->
   <circle cx="33" cy="67" r="13" fill="#d62828" stroke="#7f1d1d" stroke-width="2"/>
   <circle cx="33" cy="67" r="9.2" fill="none" stroke="#7f1d1d" stroke-width="1.3"/>
   <polygon points="33,60 35,64.8 40,65 36.2,68.2 37.5,73 33,70.2 28.5,73 29.8,68.2 26,65 31,64.8" fill="#fbbf24"/>
   <!-- Black Man Disc -->
-  <circle cx="67" cy="33" r="13" fill="#222227" stroke="#8b8b96" stroke-width="2"/>
-  <circle cx="67" cy="33" r="9.2" fill="none" stroke="#8b8b96" stroke-width="1.2"/>
-  <circle cx="67" cy="33" r="5" fill="none" stroke="#8b8b96" stroke-width="1.1"/>`;
+  <circle cx="67" cy="33" r="13" fill="#222227" stroke="#c2c4d0" stroke-width="2"/>
+  <circle cx="67" cy="33" r="9.2" fill="none" stroke="#c2c4d0" stroke-width="1.2"/>
+  <circle cx="67" cy="33" r="5" fill="none" stroke="#c2c4d0" stroke-width="1.1"/>`;
 
 const game: GameDef<CheckersState, CheckersAction, CheckersView, CheckersSettings> = {
   id: 'checkers',

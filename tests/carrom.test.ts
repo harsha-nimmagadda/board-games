@@ -17,14 +17,17 @@ import {
   MAX_STRIKE_ANGLE,
   PIECE_R,
   POCKETS,
+  POCKET_R,
   STRIKER_R,
   createInitialPieces,
   createSim,
+  isStrikerPlacementFree,
   localToBoardPoint,
   simEnergy,
   simulateShot,
   stepSim,
   type BoardPiece,
+  type Side,
 } from '../src/games/carrom/physics';
 import { makeRng } from '../src/games/rng';
 import type { BotLevel, PlayerInfo } from '../src/games/types';
@@ -129,6 +132,197 @@ describe('carrom physics', () => {
 
     expect(sim.steps).toBeLessThan(MAX_STEPS);
     expect(simEnergy(sim)).toBe(0);
+  });
+
+  it('handles high-speed pocket-mouth and cushion-corner shots cleanly', () => {
+    // Shoot directly toward and grazing the top-left pocket mouth & adjacent cushions at max power
+    const pk = POCKETS[0]!;
+    for (let offset = -0.05; offset <= 0.05; offset += 0.004) {
+      const pieces = emptyPieces();
+      withPiece(pieces, 0, 0.14, 0.14);
+      withPiece(pieces, 1, 0.09, 0.09);
+      const sx = 0.28;
+      const angle = aimAngleSide0(sx, pk.x + offset, pk.y);
+      const sim = createSim(pieces, { x: sx, angle, power: 1.0 }, 0);
+      for (let s = 0; s < MAX_STEPS; s++) {
+        const ev = stepSim(sim);
+        for (const b of sim.bodies) {
+          if (b.pocketed) continue;
+          expect(b.x).toBeGreaterThanOrEqual(b.r - 1e-7);
+          expect(b.x).toBeLessThanOrEqual(1 - b.r + 1e-7);
+          expect(b.y).toBeGreaterThanOrEqual(b.r - 1e-7);
+          expect(b.y).toBeLessThanOrEqual(1 - b.r + 1e-7);
+        }
+        if (!ev.moving) break;
+      }
+    }
+  });
+
+  it('never lets pieces escape or overlap across 2000 random strong break shots', () => {
+    const rng = makeRng(2026);
+    const startPieces = createInitialPieces();
+    const minDist = 2 * PIECE_R - 1e-4;
+    let outOfBounds = 0;
+    let overlaps = 0;
+
+    for (let i = 0; i < 2000; i++) {
+      const side = (i % 4) as Side;
+      const x = BASELINE_MIN + rng.next() * (BASELINE_MAX - BASELINE_MIN);
+      const angle = (rng.next() * 2 - 1) * MAX_STRIKE_ANGLE;
+      const power = 0.75 + rng.next() * 0.25;
+      const res = simulateShot(startPieces, { x, angle, power }, side);
+
+      for (let a = 0; a < res.pieces.length; a++) {
+        const pa = res.pieces[a]!;
+        if (pa.pocketed) continue;
+        if (
+          !Number.isFinite(pa.x) ||
+          !Number.isFinite(pa.y) ||
+          pa.x < PIECE_R - 1e-6 ||
+          pa.x > 1 - PIECE_R + 1e-6 ||
+          pa.y < PIECE_R - 1e-6 ||
+          pa.y > 1 - PIECE_R + 1e-6
+        ) {
+          outOfBounds++;
+        }
+
+        for (let b = a + 1; b < res.pieces.length; b++) {
+          const pb = res.pieces[b]!;
+          if (pb.pocketed) continue;
+          if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < minDist) {
+            overlaps++;
+          }
+        }
+      }
+    }
+    expect(outOfBounds).toBe(0);
+    expect(overlaps).toBe(0);
+  }, 20000);
+
+  it('never lets pieces escape or overlap across 2000 random layouts including cushion/pocket clusters', () => {
+    const rng = makeRng(7777);
+    const minDist = 2 * PIECE_R - 1e-4;
+    let midStepOutOfBounds = 0;
+    let finalOutOfBounds = 0;
+    let overlaps = 0;
+
+    for (let i = 0; i < 2000; i++) {
+      const pcs = emptyPieces();
+      const placed: BoardPiece[] = [];
+      const count = 4 + rng.int(12);
+
+      for (let k = 0; k < count; k++) {
+        for (let tries = 0; tries < 40; tries++) {
+          // Half the pieces biased near the top-left corner/cushions to stress pocket mouths
+          const nearCorner = k < Math.ceil(count / 2);
+          const x = nearCorner
+            ? PIECE_R + rng.next() * 0.14
+            : PIECE_R + rng.next() * (1 - 2 * PIECE_R);
+          const y = nearCorner
+            ? PIECE_R + rng.next() * 0.14
+            : PIECE_R + rng.next() * (1 - 2 * PIECE_R);
+          let ok = true;
+          for (const pk of POCKETS) {
+            if (Math.hypot(x - pk.x, y - pk.y) <= POCKET_R + 1e-3) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+          for (const q of placed) {
+            if (Math.hypot(x - q.x, y - q.y) < 2 * PIECE_R + 2e-4) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            withPiece(pcs, k, x, y);
+            placed.push(pcs[k]!);
+            break;
+          }
+        }
+      }
+
+      const side = rng.int(4) as Side;
+      let x = BASELINE_MIN + rng.next() * (BASELINE_MAX - BASELINE_MIN);
+      if (!isStrikerPlacementFree(pcs, x, side)) {
+        let found = false;
+        for (let t = 0; t <= 20; t++) {
+          const cand = BASELINE_MIN + (t / 20) * (BASELINE_MAX - BASELINE_MIN);
+          if (isStrikerPlacementFree(pcs, cand, side)) {
+            x = cand;
+            found = true;
+            break;
+          }
+        }
+        if (!found) continue;
+      }
+
+      const angle = (rng.next() * 2 - 1) * MAX_STRIKE_ANGLE;
+      const power = 0.7 + rng.next() * 0.3;
+      const sim = createSim(pcs, { x, angle, power }, side);
+      const checkMidSteps = i < 400;
+
+      for (let s = 0; s < MAX_STEPS; s++) {
+        const ev = stepSim(sim);
+        if (checkMidSteps) {
+          for (const b of sim.bodies) {
+            if (b.pocketed) continue;
+            if (b.x < b.r - 1e-6 || b.x > 1 - b.r + 1e-6 || b.y < b.r - 1e-6 || b.y > 1 - b.r + 1e-6) {
+              midStepOutOfBounds++;
+            }
+          }
+        }
+        if (!ev.moving) break;
+      }
+
+      const unpocketed = sim.bodies.filter((b) => !b.pocketed && b.id !== -1);
+      for (let a = 0; a < unpocketed.length; a++) {
+        const pa = unpocketed[a]!;
+        if (pa.x < PIECE_R - 1e-6 || pa.x > 1 - PIECE_R + 1e-6 || pa.y < PIECE_R - 1e-6 || pa.y > 1 - PIECE_R + 1e-6) {
+          finalOutOfBounds++;
+        }
+        for (let b = a + 1; b < unpocketed.length; b++) {
+          const pb = unpocketed[b]!;
+          if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < minDist) {
+            overlaps++;
+          }
+        }
+      }
+    }
+
+    expect(midStepOutOfBounds).toBe(0);
+    expect(finalOutOfBounds).toBe(0);
+    expect(overlaps).toBe(0);
+  }, 20000);
+
+  it('replay simulation matches final engine piece positions deterministically', () => {
+    let s = init(players(2), DEFAULT_SETTINGS, 99);
+    const rng = makeRng(99);
+    for (let m = 0; m < 12 && !s.over; m++) {
+      const act = game.engine.bot(s, s.turn, 'normal', rng, 0)!;
+      const next = applyStrike(s, s.turn, act)!;
+      expect(next).not.toBeNull();
+      const ls = next.lastShot!;
+      const replaySim = createSim(ls.beforePieces, ls.strike, ls.side);
+      for (let step = 0; step < MAX_STEPS; step++) {
+        const ev = stepSim(replaySim);
+        if (!ev.moving) break;
+      }
+      if (ls.returned.length === 0 && ls.boardWonBy === null) {
+        for (const p of next.pieces) {
+          const b = replaySim.bodies.find((body) => body.id === p.id);
+          if (!b) {
+            expect(p.pocketed).toBe(true);
+          } else {
+            expect(b.pocketed).toBe(p.pocketed);
+            expect(b.x).toBeCloseTo(p.x, 12);
+            expect(b.y).toBeCloseTo(p.y, 12);
+          }
+        }
+      }
+      s = next;
+    }
   });
 });
 

@@ -52,6 +52,9 @@ export const BASELINE_MAX = 0.82;
 export const MAX_STRIKE_ANGLE = (80 * Math.PI) / 180;
 
 export const DT = 1 / 240;
+export const SUBSTEPS = 4;
+export const SUB_DT = DT / SUBSTEPS;
+export const SOLVER_ITERS = 10;
 export const MAX_STEPS = 2400; // 10 seconds hard cap
 export const MAX_SPEED = 2.75;
 export const FRICTION_DECEL = 1.15;
@@ -280,7 +283,110 @@ export function createSim(
   return { bodies, steps: 0, anyHit: false, pocketedOrder: [] };
 }
 
-/** Advance the simulation by one fixed DT step. */
+const clampVal = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+function pocketBody(
+  sim: SimState,
+  b: SimBody,
+  pocket: number,
+  pocketedNow: { id: number; kind: BodyKind; pocket: number }[],
+): void {
+  b.pocketed = true;
+  b.vx = 0;
+  b.vy = 0;
+  const ev = { id: b.id, kind: b.kind, pocket };
+  sim.pocketedOrder.push(ev);
+  pocketedNow.push(ev);
+}
+
+/** Check if body center is currently inside any pocket mouth. */
+function checkPocketPoint(
+  sim: SimState,
+  b: SimBody,
+  pocketedNow: { id: number; kind: BodyKind; pocket: number }[],
+): boolean {
+  const pkR2 = POCKET_R * POCKET_R;
+  for (let k = 0; k < 4; k++) {
+    const pk = POCKETS[k]!;
+    const dx = b.x - pk.x;
+    const dy = b.y - pk.y;
+    if (dx * dx + dy * dy <= pkR2) {
+      pocketBody(sim, b, k, pocketedNow);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Swept check along `(x0, y0) -> (b.x, b.y)` so fast pieces cannot skip across a pocket mouth. */
+function checkPocketSegment(
+  sim: SimState,
+  b: SimBody,
+  x0: number,
+  y0: number,
+  pocketedNow: { id: number; kind: BodyKind; pocket: number }[],
+): boolean {
+  const sx = b.x - x0;
+  const sy = b.y - y0;
+  const len2 = sx * sx + sy * sy;
+  if (len2 <= 1e-16) return checkPocketPoint(sim, b, pocketedNow);
+
+  const pkR2 = POCKET_R * POCKET_R;
+  let bestT = 2;
+  let bestPocket = -1;
+  for (let k = 0; k < 4; k++) {
+    const pk = POCKETS[k]!;
+    const t = clampVal(((pk.x - x0) * sx + (pk.y - y0) * sy) / len2, 0, 1);
+    const dx = x0 + sx * t - pk.x;
+    const dy = y0 + sy * t - pk.y;
+    if (dx * dx + dy * dy <= pkR2 && t < bestT) {
+      bestT = t;
+      bestPocket = k;
+    }
+  }
+  if (bestPocket >= 0) {
+    b.x = clampVal(x0 + sx * bestT, b.r, 1 - b.r);
+    b.y = clampVal(y0 + sy * bestT, b.r, 1 - b.r);
+    pocketBody(sim, b, bestPocket, pocketedNow);
+    return true;
+  }
+  return false;
+}
+
+/** Clamp a body inside `[b.r, 1 - b.r]` and reflect inward-pointing cushion velocity. Returns wall hit count. */
+function clampAndReboundWall(b: SimBody): number {
+  let hits = 0;
+  const r = b.r;
+  if (b.x <= r) {
+    b.x = r;
+    if (b.vx < 0) {
+      b.vx = -b.vx * WALL_RESTITUTION;
+      hits++;
+    }
+  } else if (b.x >= 1 - r) {
+    b.x = 1 - r;
+    if (b.vx > 0) {
+      b.vx = -b.vx * WALL_RESTITUTION;
+      hits++;
+    }
+  }
+  if (b.y <= r) {
+    b.y = r;
+    if (b.vy < 0) {
+      b.vy = -b.vy * WALL_RESTITUTION;
+      hits++;
+    }
+  } else if (b.y >= 1 - r) {
+    b.y = 1 - r;
+    if (b.vy > 0) {
+      b.vy = -b.vy * WALL_RESTITUTION;
+      hits++;
+    }
+  }
+  return hits;
+}
+
+/** Advance the simulation by one fixed DT step (using internal sub-stepping for tunnel-free collisions). */
 export function stepSim(sim: SimState): StepEvents {
   const bodies = sim.bodies;
   const n = bodies.length;
@@ -288,128 +394,115 @@ export function stepSim(sim: SimState): StepEvents {
   let wallHits = 0;
   const pocketedNow: { id: number; kind: BodyKind; pocket: number }[] = [];
 
-  // 1. Integrate positions
-  for (let i = 0; i < n; i++) {
-    const b = bodies[i]!;
-    if (b.pocketed) continue;
-    if (b.vx !== 0 || b.vy !== 0) {
-      b.x += b.vx * DT;
-      b.y += b.vy * DT;
-    }
-  }
-
-  // 2. Pocket entry checks (before walls so corner shots drop smoothly into pockets)
-  const pkR2 = POCKET_R * POCKET_R;
-  for (let i = 0; i < n; i++) {
-    const b = bodies[i]!;
-    if (b.pocketed) continue;
-    for (let k = 0; k < 4; k++) {
-      const pk = POCKETS[k]!;
-      const dx = b.x - pk.x;
-      const dy = b.y - pk.y;
-      if (dx * dx + dy * dy <= pkR2) {
-        b.pocketed = true;
-        b.vx = 0;
-        b.vy = 0;
-        const ev = { id: b.id, kind: b.kind, pocket: k };
-        sim.pocketedOrder.push(ev);
-        pocketedNow.push(ev);
-        break;
-      }
-    }
-  }
-
-  // 3. Cushion wall rebounds
-  for (let i = 0; i < n; i++) {
-    const b = bodies[i]!;
-    if (b.pocketed) continue;
-    const r = b.r;
-    if (b.x < r) {
-      b.x = r;
-      if (b.vx < 0) {
-        b.vx = -b.vx * WALL_RESTITUTION;
-        wallHits++;
-      }
-    } else if (b.x > 1 - r) {
-      b.x = 1 - r;
-      if (b.vx > 0) {
-        b.vx = -b.vx * WALL_RESTITUTION;
-        wallHits++;
-      }
-    }
-    if (b.y < r) {
-      b.y = r;
-      if (b.vy < 0) {
-        b.vy = -b.vy * WALL_RESTITUTION;
-        wallHits++;
-      }
-    } else if (b.y > 1 - r) {
-      b.y = 1 - r;
-      if (b.vy > 0) {
-        b.vy = -b.vy * WALL_RESTITUTION;
-        wallHits++;
-      }
-    }
-  }
-
-  // 4. Pairwise circle-circle elastic-ish collisions
-  for (let i = 0; i < n; i++) {
-    const a = bodies[i]!;
-    if (a.pocketed) continue;
-    for (let j = i + 1; j < n; j++) {
-      const b = bodies[j]!;
+  for (let sub = 0; sub < SUBSTEPS; sub++) {
+    // 1. Integrate positions with swept pocket check & cushion rebounds
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i]!;
       if (b.pocketed) continue;
-      const minDist = a.r + b.r;
-      const dx = b.x - a.x;
-      if (dx >= minDist || dx <= -minDist) continue;
-      const dy = b.y - a.y;
-      if (dy >= minDist || dy <= -minDist) continue;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= minDist * minDist) continue;
+      const x0 = b.x;
+      const y0 = b.y;
+      if (b.vx !== 0 || b.vy !== 0) {
+        b.x += b.vx * SUB_DT;
+        b.y += b.vy * SUB_DT;
+      }
+      if (checkPocketSegment(sim, b, x0, y0, pocketedNow)) continue;
+      wallHits += clampAndReboundWall(b);
+      checkPocketPoint(sim, b, pocketedNow);
+    }
 
-      const dist = Math.sqrt(d2);
-      const nx = dist > 1e-9 ? dx / dist : 1;
-      const ny = dist > 1e-9 ? dy / dist : 0;
+    // 2. Iterative circle-circle collision + wall-safe overlap resolution
+    for (let iter = 0; iter < SOLVER_ITERS; iter++) {
+      let anyOverlap = false;
+      for (let i = 0; i < n; i++) {
+        const a = bodies[i]!;
+        if (a.pocketed) continue;
+        for (let j = i + 1; j < n; j++) {
+          const b = bodies[j]!;
+          if (b.pocketed) continue;
+          const minDist = a.r + b.r;
+          const dx = b.x - a.x;
+          if (dx >= minDist || dx <= -minDist) continue;
+          const dy = b.y - a.y;
+          if (dy >= minDist || dy <= -minDist) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= minDist * minDist) continue;
 
-      // Positional correction weighted by inverse mass
-      const overlap = minDist - dist;
-      const invSum = a.invM + b.invM;
-      const corrA = overlap * (a.invM / invSum);
-      const corrB = overlap * (b.invM / invSum);
-      a.x -= nx * corrA;
-      a.y -= ny * corrA;
-      b.x += nx * corrB;
-      b.y += ny * corrB;
+          const dist = Math.sqrt(d2);
+          const overlap = minDist - dist;
+          if (overlap > 1e-7) anyOverlap = true;
 
-      // Relative velocity along normal
-      const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-      if (vn < 0) {
-        const jImp = (-(1 + PIECE_RESTITUTION) * vn) / invSum;
-        a.vx -= jImp * a.invM * nx;
-        a.vy -= jImp * a.invM * ny;
-        b.vx += jImp * b.invM * nx;
-        b.vy += jImp * b.invM * ny;
-        pieceHits++;
-        if (a.id === -1 || b.id === -1) sim.anyHit = true;
+          const nx = dist > 1e-9 ? dx / dist : 1;
+          const ny = dist > 1e-9 ? dy / dist : 0;
+          const invSum = a.invM + b.invM;
+          const corrA = overlap * (a.invM / invSum);
+          const corrB = overlap * (b.invM / invSum);
+
+          // Separate along normal, clamping to cushions and redirecting wall-blocked displacement to the other body
+          const axRaw = a.x - nx * corrA;
+          const ayRaw = a.y - ny * corrA;
+          const bxRaw = b.x + nx * corrB;
+          const byRaw = b.y + ny * corrB;
+
+          const axClamped = clampVal(axRaw, a.r, 1 - a.r);
+          const ayClamped = clampVal(ayRaw, a.r, 1 - a.r);
+          const bxAdj = bxRaw + (axClamped - axRaw);
+          const byAdj = byRaw + (ayClamped - ayRaw);
+
+          const bxClamped = clampVal(bxAdj, b.r, 1 - b.r);
+          const byClamped = clampVal(byAdj, b.r, 1 - b.r);
+          a.x = clampVal(axClamped + (bxClamped - bxAdj), a.r, 1 - a.r);
+          a.y = clampVal(ayClamped + (byClamped - byAdj), a.r, 1 - a.r);
+          b.x = bxClamped;
+          b.y = byClamped;
+
+          // Relative velocity along normal
+          const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+          if (vn < 0) {
+            const jImp = (-(1 + PIECE_RESTITUTION) * vn) / invSum;
+            a.vx -= jImp * a.invM * nx;
+            a.vy -= jImp * a.invM * ny;
+            b.vx += jImp * b.invM * nx;
+            b.vy += jImp * b.invM * ny;
+            pieceHits++;
+            if (a.id === -1 || b.id === -1) sim.anyHit = true;
+          }
+        }
+      }
+      if (!anyOverlap) break;
+    }
+
+    // 3. Final substep wall clamp, cushion guard, pocket check, and linear surface friction
+    const subDecel = FRICTION_DECEL * SUB_DT;
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i]!;
+      if (b.pocketed) continue;
+      wallHits += clampAndReboundWall(b);
+      if (checkPocketPoint(sim, b, pocketedNow)) continue;
+      if (b.vx !== 0 || b.vy !== 0) {
+        const spd = Math.hypot(b.vx, b.vy);
+        if (spd <= subDecel) {
+          b.vx = 0;
+          b.vy = 0;
+        } else {
+          const s = (spd - subDecel) / spd;
+          b.vx *= s;
+          b.vy *= s;
+        }
       }
     }
   }
 
-  // 5. Linear surface friction
+  // 4. Stop threshold at the end of the DT step
   let moving = false;
-  const decel = FRICTION_DECEL * DT;
   for (let i = 0; i < n; i++) {
     const b = bodies[i]!;
     if (b.pocketed) continue;
     if (b.vx === 0 && b.vy === 0) continue;
     const spd = Math.hypot(b.vx, b.vy);
-    if (spd <= STOP_SPEED || spd <= decel) {
+    if (spd <= STOP_SPEED) {
       b.vx = 0;
       b.vy = 0;
     } else {
-      const s = (spd - decel) / spd;
-      b.vx *= s;
-      b.vy *= s;
       moving = true;
     }
   }

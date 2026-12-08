@@ -495,7 +495,7 @@ export function createUI(ctx: UICtx<CarromAction, CarromSettings>): GameUI<Carro
         };
         ctx.sound('slide');
         table.pc.animate(60);
-      } else if (lastMoves < 0 || v.moves < lastMoves) {
+      } else if (lastMoves < 0 || v.moves < lastMoves || !v.lastShot) {
         replay = null;
         displaySide = desiredSide;
       } else if (!replay) {

@@ -129,7 +129,7 @@ function returnPieceToCenter(pieces: BoardPiece[], kind: PieceKind): PieceSnapsh
   let ry = 0.5;
   if (!isFree(rx, ry)) {
     const golden = 2.399963229728653;
-    for (let k = 1; k <= 400; k++) {
+    for (let k = 1; k <= 2000; k++) {
       const r = 0.004 * Math.sqrt(k);
       const a = k * golden;
       const cx = 0.5 + Math.cos(a) * r;

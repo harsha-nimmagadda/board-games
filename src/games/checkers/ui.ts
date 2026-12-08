@@ -1,6 +1,6 @@
 /**
  * Checkers / Draughts UI:
- * - Classic diner-style red-and-black framed board with cream & dark charcoal squares on WOOD table.
+ * - Classic diner-style red-and-black framed board with cream & warm brown squares on WOOD table.
  * - Board frame & squares baked into static layer; pieces drawn with drawDisc (red & black-ish with rims, crown mark for kings).
  * - Tap piece -> legal targets highlighted; multi-jumps support hop-by-hop OR unambiguous final-square tap.
  * - Forced capture: only pieces that must capture are selectable, with visual ring & hint pill.
@@ -43,12 +43,12 @@ import type {
 export const RED_DISC_FILL = '#d62828';
 export const RED_DISC_RIM = '#7f1d1d';
 export const BLACK_DISC_FILL = '#222227';
-export const BLACK_DISC_RIM = '#8b8b96';
+export const BLACK_DISC_RIM = '#c2c4d0';
 export const RED_SEAT_COLOR = '#dc2626';
 export const BLACK_SEAT_COLOR = '#3f3f46';
 
 const LIGHT_SQ = '#f3e6cb';
-const DARK_SQ = '#2e2322';
+const DARK_SQ = '#7d503b';
 const FRAME_OUTER = '#181414';
 const FRAME_STRIPE = '#b91c1c';
 const FRAME_GOLD = '#e8b64c';
@@ -193,6 +193,17 @@ function drawCheckerDisc(
     dim: opts.dim,
     rings: true,
   });
+  if (owner === 1) {
+    // Crisp specular bevel highlight so black pieces stay distinct from dark squares
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, r * 0.88, -Math.PI * 0.88, -Math.PI * 0.14);
+    g.lineWidth = Math.max(1.2, r * 0.11);
+    g.lineCap = 'round';
+    g.strokeStyle = opts.dim ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.34)';
+    g.stroke();
+    g.restore();
+  }
 }
 
 function pathStartsWith(full: readonly number[], prefix: readonly number[]): boolean {
