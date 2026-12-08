@@ -1,7 +1,7 @@
-# Card Games
+# Board Games
 
-Classic card games on a green felt table, in one web app: Texas Hold'em, Teen Patti, Blackjack, Indian Rummy (13-card),
-Least Count, Crazy Eights, Hearts, Spades, Klondike Solitaire, Bluff and Go Fish.
+Classic board games on a warm wooden tabletop, in one web app: Snakes & Ladders, Ludo, Chess, Checkers, Reversi,
+Four in a Row, Carrom, Pachisi, Chinese Checkers, Tycoon and Backgammon.
 
 Play against bots (easy / normal / hard), pass and play on one device, or online with friends peer-to-peer
 (room code or invite link, with chat and voice). Installable as an app (PWA) and works offline after the first visit.

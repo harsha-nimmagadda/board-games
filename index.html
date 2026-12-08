@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" style="background:#063d27">
+<html lang="en" style="background:#23140b">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#063d27" />
+    <meta name="theme-color" content="#23140b" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Board Games: Ludo, Snakes &amp; Ladders, Chess, Carrom, Backgammon and more. Play bots, pass and play, or online with friends peer-to-peer." />
+    <meta name="description" content="Board Games: Snakes &amp; Ladders, Ludo, Chess, Checkers, Carrom, Backgammon and more. Play bots, pass and play, or online with friends peer-to-peer." />
     <meta name="apple-mobile-web-app-title" content="Board Games" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -13,32 +13,48 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <style>
-      html, body { margin: 0; height: 100%; background: #063d27; }
+      html, body { margin: 0; height: 100%; background: #23140b; }
       #boot {
-        position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-        background: radial-gradient(ellipse at 50% 35%, #0b5d3b 0%, #063d27 75%);
+        position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+        background: radial-gradient(ellipse at 50% 35%, #4d2c19 0%, #23140b 75%);
         transition: opacity .35s ease-out;
         font: 700 clamp(36px, 10vw, 64px)/1 Georgia, 'Times New Roman', serif;
         letter-spacing: .04em;
         color: #e8b64c;
-        text-shadow: 0 4px 18px rgba(0, 0, 0, .45);
+        text-shadow: 0 4px 18px rgba(0, 0, 0, .5);
       }
-      #boot .boot-suits {
-        display: flex; gap: 16px; font-size: clamp(20px, 4.5vw, 30px); line-height: 1; letter-spacing: 0;
+      #boot .boot-pieces {
+        display: flex; align-items: center; gap: 18px;
       }
-      #boot .suit-b { color: #f3ead3; }
-      #boot .suit-r { color: #ef4444; }
+      #boot .boot-pieces svg { width: clamp(24px, 5vw, 34px); height: clamp(24px, 5vw, 34px); }
       #boot.done { opacity: 0; pointer-events: none; }
     </style>
   </head>
   <body>
     <div id="boot" role="status" aria-label="Loading Board Games">
       <span>Board Games</span>
-      <span class="boot-suits" aria-hidden="true">
-        <span class="suit-b">♠</span>
-        <span class="suit-r">♥</span>
-        <span class="suit-r">♦</span>
-        <span class="suit-b">♣</span>
+      <span class="boot-pieces" aria-hidden="true">
+        <!-- Die -->
+        <svg viewBox="0 0 32 32">
+          <rect x="3" y="3" width="26" height="26" rx="6" fill="#f3ead3" stroke="#c9a44c" stroke-width="1.5"/>
+          <circle cx="10.5" cy="10.5" r="2.3" fill="#23140b"/>
+          <circle cx="21.5" cy="10.5" r="2.3" fill="#23140b"/>
+          <circle cx="16" cy="16" r="2.3" fill="#dc2626"/>
+          <circle cx="10.5" cy="21.5" r="2.3" fill="#23140b"/>
+          <circle cx="21.5" cy="21.5" r="2.3" fill="#23140b"/>
+        </svg>
+        <!-- Pawn -->
+        <svg viewBox="0 0 32 32">
+          <circle cx="16" cy="10" r="5.5" fill="#e11d48" stroke="#f3ead3" stroke-width="1.5"/>
+          <path d="M11 25 C11 18 13 15 16 15 C19 15 21 18 21 25 Z" fill="#e11d48" stroke="#f3ead3" stroke-width="1.5"/>
+          <rect x="8" y="25" width="16" height="3.5" rx="1.7" fill="#be123c" stroke="#f3ead3" stroke-width="1.2"/>
+        </svg>
+        <!-- Disc -->
+        <svg viewBox="0 0 32 32">
+          <circle cx="16" cy="16" r="12" fill="#38bdf8" stroke="#f3ead3" stroke-width="1.5"/>
+          <circle cx="16" cy="16" r="7.5" fill="none" stroke="#0369a1" stroke-width="1.5"/>
+          <circle cx="16" cy="16" r="3" fill="#e0f2fe"/>
+        </svg>
       </span>
     </div>
     <div id="ui"></div>

@@ -1,4 +1,4 @@
-/** Shared card-table sounds built from the synth. Mute state is saved. */
+/** Shared board-table sounds built from the synth. Mute state is saved. */
 import { Synth } from '../audio/synth';
 import { readStore, writeStore } from '../ui/storage';
 
@@ -20,7 +20,13 @@ export type SfxName =
   | 'shuffle'
   | 'chip'
   | 'chips'
-  | 'knock';
+  | 'knock'
+  | 'dice'
+  | 'hop'
+  | 'capture'
+  | 'slide'
+  | 'ladder'
+  | 'snake';
 
 const MUTE_KEY = 'cg.muted';
 
@@ -110,6 +116,34 @@ export class Sfx {
         return;
       case 'start':
         s.tone({ freq: 440, to: 660, dur: 0.18, type: 'triangle', gain: 0.15 });
+        return;
+      case 'dice': // wooden/plastic rattle over ~0.32 s
+        for (let i = 0; i < 6; i++) {
+          const at = i * 0.052;
+          const f = 1400 + ((i * 370) % 700);
+          s.tone({ freq: f, to: f * 0.72, dur: 0.032, type: 'triangle', gain: 0.11, at, attack: 0.002 });
+          s.noise({ dur: 0.024, gain: 0.075, freq: 2900 + i * 220, to: 1800, q: 1.8, at });
+        }
+        return;
+      case 'hop': // soft tick per step
+        s.tone({ freq: 460, to: 620, dur: 0.042, type: 'sine', gain: 0.12, attack: 0.002 });
+        return;
+      case 'capture': // snappy piece take
+        s.tone({ freq: 340, to: 130, dur: 0.09, type: 'triangle', gain: 0.2, attack: 0.002 });
+        s.noise({ dur: 0.04, gain: 0.12, freq: 1800, to: 700, q: 1.3 });
+        return;
+      case 'slide': // smooth board glide
+        s.noise({ dur: 0.18, gain: 0.1, freq: 1200, to: 2400, q: 1.1 });
+        s.tone({ freq: 320, to: 520, dur: 0.16, type: 'sine', gain: 0.09 });
+        return;
+      case 'ladder': // rising climb
+        [392, 494, 587, 784].forEach((f, i) =>
+          s.tone({ freq: f, dur: 0.1, type: 'triangle', gain: 0.13, at: i * 0.065, attack: 0.003 }),
+        );
+        return;
+      case 'snake': // falling slide
+        s.tone({ freq: 620, to: 170, dur: 0.36, type: 'triangle', gain: 0.16, attack: 0.005 });
+        s.noise({ dur: 0.28, gain: 0.07, freq: 2400, to: 550, q: 1.2 });
         return;
     }
   }
