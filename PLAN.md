@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi and Four in a Row done. Next: Snakes & Ladders (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row and Snakes & Ladders done. Next: Chinese Checkers (ask first), then the order in the direction page.
 
 | Game | State | Kit |
 |---|---|---|
@@ -111,6 +111,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Pachisi | polished: "The stitched cloth" | `src/kits/cross` |
 | Reversi | polished: "The poster press" | none |
 | Four in a Row | polished: "The pier booth" | none |
+| Snakes & Ladders | polished: "River to treetop" | none |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -140,6 +141,9 @@ Directions, families and order: `docs/art-direction.html`.
 - Carrom's "decisions stay fast (< 300ms)" test measures wall-clock time and fails when the computer is busy. Look at it with Carrom.
 - Four in a Row: stars and moons, not red and yellow. The cabinet's front is a cached canvas laid over the falling token. A token drops on
   release, so a finger can slide to another column. Bot matches are in `tests/connect-four-bots.test.ts`.
+- Snakes & Ladders: numbers are painted last, so nothing covers them. Players wait on a river strip under square 1. Moves queue up in
+  `ui.ts` and play one after another; past 6 s behind, the board jumps to the present. `routes` and `rolls` in the view feed the results.
+  Random boards: the least tangled of 60 tries.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;

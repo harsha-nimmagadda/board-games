@@ -6,9 +6,11 @@ import {
   generateRandomBoard,
   isValidBoard,
   squareToCell,
+  tangle,
 } from '../src/games/snakes-ladders/board';
 import {
   DEFAULT_SETTINGS,
+  highlights,
   init,
   parseSettings,
   rollDice,
@@ -82,6 +84,21 @@ describe('snakes & ladders board', () => {
         expect(ends.has(j.from)).toBe(false);
       }
     }
+  });
+});
+
+describe('snakes & ladders random boards', () => {
+  it('stay readable, and differ from match to match', () => {
+    const seen = new Set<string>();
+    let worst = 0;
+    for (let seed = 1; seed <= 100; seed++) {
+      const jumps = generateRandomBoard(makeRng(seed));
+      seen.add(JSON.stringify(jumps));
+      worst = Math.max(worst, tangle(jumps));
+    }
+    expect(seen.size).toBe(100);
+    // Taking the first valid board scored 29 on average and 56 at worst; the classic board scores 12
+    expect(worst).toBeLessThan(24);
   });
 });
 
@@ -199,6 +216,23 @@ describe('snakes & ladders engine', () => {
     expect(sum.outcome!.text).toContain('3rd P2');
   });
 
+  it('keeps each route and counts only the winner’s own rolls', () => {
+    // 0 -> 4, up the ladder to 25; the other player rolls once; then 25 -> 28, up to 76
+    let s = stateWith({ positions: [0, 0], rng: seedForRoll(4) });
+    s = rollDice(s, 0)!;
+    s = rollDice({ ...s, rng: seedForRoll(1) }, 1)!;
+    s = rollDice({ ...s, rng: seedForRoll(3) }, 0)!;
+    expect(s.routes).toEqual([[4, 25, 28, 76], [1]]);
+    expect(s.rolls).toEqual([2, 1]);
+    expect(highlights(s.routes[0]!, s.jumps)).toEqual({ climb: { from: 28, to: 76 }, bite: null });
+    // An overshoot is a roll but not a step
+    s = rollDice({ ...s, turn: 0, positions: [98, 1], rng: seedForRoll(5) }, 0)!;
+    expect(s.routes[0]).toEqual([4, 25, 28, 76]);
+    expect(s.rolls[0]).toBe(3);
+    s = rollDice({ ...s, turn: 0, rng: seedForRoll(2) }, 0)!;
+    expect(game.engine.summary(game.engine.view(s, null)).outcome).toEqual({ winners: [0], text: 'Reached 100 in 4 rolls' });
+  });
+
   it('rejects out-of-turn, finished-seat, post-game, and malformed actions', () => {
     const s = stateWith({ positions: [10, 20], turn: 0 });
     expect(game.engine.apply(s, 1, { t: 'roll' }, 0)).toBeNull();
@@ -231,6 +265,9 @@ describe('snakes & ladders engine', () => {
     expect(game.engine.parseView({ ...v, jumps: [{ from: 10, to: 20 }, { from: 20, to: 10 }] })).toBeNull();
     expect(game.engine.parseView({ ...v, lastMove: { ...v.lastMove!, roll: 7 } })).toBeNull();
     expect(game.engine.parseView({ ...v, finished: [0, 0] })).toBeNull();
+    expect(game.engine.parseView({ ...v, routes: [[1]] })).toBeNull();
+    expect(game.engine.parseView({ ...v, routes: [[101], [], []] })).toBeNull();
+    expect(game.engine.parseView({ ...v, rolls: [1, 0] })).toBeNull();
   });
 
   it.each([2, 3, 4, 5, 6])('bots finish a %i-player game via MatchRunner', async (n) => {

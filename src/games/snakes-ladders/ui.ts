@@ -1,593 +1,340 @@
 /**
- * Snakes & Ladders UI:
- * - PLAY theme with a bright 10×10 boustrophedon board, curvy tapered snakes, and wooden ladders baked into the static layer.
- * - Dice roll tumble animation, square-by-square pawn hopping, and smooth ladder/snake slides via Motion.path.
- * - Responsive from 360px portrait phones to wide desktops; die sits below the board (portrait) or beside it (landscape).
+ * Snakes & Ladders as a picture book. The canvas draws the board and the animals; the player cards, the die button and
+ * the story line are DOM. Moves are queued and played one after another, so quick bots never make the board jump.
  */
-import {
-  BoardTable,
-  cellCenter,
-  cellRect,
-  DiceRoll,
-  drawDie,
-  drawHighlight,
-  drawPawn,
-  drawRollPrompt,
-  drawSeatPlate,
-  drawText,
-  fitSquareGrid,
-  hitDie,
-  Motion,
-  PLAY,
-  roundRect,
-  sampleCubic,
-  seatColor,
-  type PathPoint,
-  type Pt,
-  type SquareGrid,
-} from '../../board';
-import type { GameUI, Seat, UICtx } from '../types';
-import { squareToCell, type SLJump } from './board';
-import type { SLAction, SLSettings, SLView } from './engine';
+import { TableCanvas, diceRollFrame, reducedMotion } from '../../board';
+import { h } from '../../ui/dom';
+import type { GameUI, UICtx } from '../types';
+import { CORAL, CRITTERS, critterIcon, drawCritter, fitTrail, paintBoard, paintDie, snakeName, snakeSpine, snakesOf, squarePoint, type Trail } from './art';
+import { squareToCell } from './board';
+import { ordinal, type SLAction, type SLLastMove, type SLSettings, type SLView } from './engine';
+import { playTrail } from './sounds';
 
-const TILE_COLORS = ['#fef3c7', '#d1fae5', '#dbeafe', '#ffe4e6', '#ede9fe'];
+const ROLL_MS = 480;
+const STEP_MS = 135;
+const GULP_MS = 220;
+/** After an overshoot or three sixes there is nothing to see move, so leave time to read. */
+const READ_MS = 700;
+const LEAN = 1.2;
+/** If the board falls further behind than this, it jumps to the present. */
+const MAX_LAG_MS = 6000;
+const DIE = 64;
 
-const SNAKE_PALETTES: readonly [string, string, string][] = [
-  ['#16a34a', '#86efac', '#14532d'], // emerald
-  ['#ea580c', '#fed7aa', '#7c2d12'], // coral/amber
-  ['#7c3aed', '#ddd6fe', '#4c1d95'], // violet
-  ['#0d9488', '#99f6e4', '#134e4a'], // teal
-];
-
-interface Layout {
-  landscape: boolean;
-  grid: SquareGrid;
-  dieX: number;
-  dieY: number;
-  dieSize: number;
-  plates: { x: number; y: number }[];
-  plateScale: number;
-}
-
-function computeLayout(w: number, h: number, nPlayers: number): Layout {
-  const landscape = w >= h * 1.12;
-  if (landscape) {
-    const panelW = Math.max(144, Math.min(235, Math.round(w * 0.27)));
-    const grid = fitSquareGrid(w, h, 10, { right: panelW }, 10);
-    const panelX = grid.x + grid.size + (w - grid.x - grid.size) / 2;
-    const dieSize = Math.min(66, Math.max(46, Math.round(Math.min(panelW * 0.36, h * 0.16))));
-    const dieX = panelX;
-    const dieY = grid.y + dieSize * 0.65 + 6;
-
-    const topY = dieY + dieSize * 0.5 + 34;
-    const availH = Math.max(80, grid.y + grid.size - topY);
-    const step = availH / Math.max(1, nPlayers);
-    const plateScale = Math.min(1, panelW / 185, step / 46);
-    const plates = Array.from({ length: nPlayers }, (_, i) => ({
-      x: panelX,
-      y: topY + step * (i + 0.5),
-    }));
-    return { landscape, grid, dieX, dieY, dieSize, plates, plateScale: Math.max(0.68, plateScale) };
-  }
-
-  const cols = nPlayers <= 3 ? nPlayers : Math.ceil(nPlayers / 2);
-  const rows = nPlayers <= 3 ? 1 : 2;
-  const topMargin = rows === 1 ? 48 : 88;
-  const bottomMargin = Math.max(80, Math.min(108, Math.round(h * 0.16)));
-  const grid = fitSquareGrid(w, h, 10, { top: topMargin, bottom: bottomMargin }, 8);
-
-  const colW = (w - 12) / Math.max(1, cols);
-  const plateScale = Math.max(0.66, Math.min(0.95, colW / 145));
-  const rowH = topMargin / rows;
-  const plates = Array.from({ length: nPlayers }, (_, i) => {
-    const r = Math.floor(i / cols);
-    const inRow = r === rows - 1 ? nPlayers - r * cols : cols;
-    const c = i % cols;
-    const span = colW * inRow;
-    const x0 = (w - span) / 2;
-    return {
-      x: x0 + colW * (c + 0.5),
-      y: rowH * (r + 0.5) + 2,
-    };
-  });
-
-  const dieSize = Math.min(58, Math.max(44, Math.round(bottomMargin * 0.56)));
-  const dieX = w / 2;
-  const dieY = grid.y + grid.size + (h - (grid.y + grid.size)) * 0.44;
-  return { landscape, grid, dieX, dieY, dieSize, plates, plateScale };
-}
-
-/** Pixel centre of square `sq` (1..100), or staging spot near square 1 when `sq === 0`. */
-function squarePoint(grid: SquareGrid, sq: number): Pt {
-  if (sq <= 0) {
-    const c = cellCenter(grid, 0, 9);
-    return { x: c.x - grid.cell * 0.14, y: c.y + grid.cell * 0.14 };
-  }
-  const { col, row } = squareToCell(sq);
-  return cellCenter(grid, col, row);
-}
-
-/** Smooth S-curve spine points for a snake from `from` (head) to `to` (tail). */
-function snakeSpine(grid: SquareGrid, jump: SLJump, idx: number, samples = 18): Pt[] {
-  const p0 = squarePoint(grid, jump.from);
-  const p1 = squarePoint(grid, jump.to);
-  const dx = p1.x - p0.x;
-  const dy = p1.y - p0.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = -dy / len;
-  const ny = dx / len;
-  const side = idx % 2 === 0 ? 1 : -1;
-  const amp = Math.min(grid.cell * 1.15, Math.max(grid.cell * 0.55, len * 0.22)) * side;
-  const cp1: Pt = { x: p0.x + dx * 0.32 + nx * amp, y: p0.y + dy * 0.32 + ny * amp };
-  const cp2: Pt = { x: p0.x + dx * 0.68 - nx * amp, y: p0.y + dy * 0.68 - ny * amp };
-  return sampleCubic(p0, cp1, cp2, p1, samples);
-}
-
-function drawLadder(g: CanvasRenderingContext2D, grid: SquareGrid, jump: SLJump): void {
-  const p0 = squarePoint(grid, jump.from);
-  const p1 = squarePoint(grid, jump.to);
-  const dx = p1.x - p0.x;
-  const dy = p1.y - p0.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = -dy / len;
-  const ny = dx / len;
-  const hw = grid.cell * 0.19;
-  const railW = Math.max(2.5, grid.cell * 0.085);
-
-  g.save();
-  g.lineCap = 'round';
-
-  // Soft drop shadow
-  g.strokeStyle = 'rgba(15, 23, 42, 0.18)';
-  g.lineWidth = railW + 1.5;
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.moveTo(p0.x + nx * hw * s + 2, p0.y + ny * hw * s + 3);
-    g.lineTo(p1.x + nx * hw * s + 2, p1.y + ny * hw * s + 3);
-    g.stroke();
-  }
-
-  // Rungs
-  const rungs = Math.max(3, Math.floor(len / (grid.cell * 0.44)));
-  for (let i = 1; i < rungs; i++) {
-    const t = i / rungs;
-    const rx = p0.x + dx * t;
-    const ry = p0.y + dy * t;
-    g.strokeStyle = '#78350f';
-    g.lineWidth = railW * 0.95;
-    g.beginPath();
-    g.moveTo(rx - nx * hw, ry - ny * hw);
-    g.lineTo(rx + nx * hw, ry + ny * hw);
-    g.stroke();
-    g.strokeStyle = '#f59e0b';
-    g.lineWidth = railW * 0.45;
-    g.stroke();
-  }
-
-  // Rails
-  for (const s of [-1, 1]) {
-    const ox = nx * hw * s;
-    const oy = ny * hw * s;
-    g.strokeStyle = '#78350f';
-    g.lineWidth = railW;
-    g.beginPath();
-    g.moveTo(p0.x + ox, p0.y + oy);
-    g.lineTo(p1.x + ox, p1.y + oy);
-    g.stroke();
-    g.strokeStyle = '#fbbf24';
-    g.lineWidth = railW * 0.45;
-    g.stroke();
-  }
-
-  g.restore();
-}
-
-function drawSnake(g: CanvasRenderingContext2D, grid: SquareGrid, jump: SLJump, idx: number): void {
-  const pts = snakeSpine(grid, jump, idx, 28);
-  const [body, stripe, dark] = SNAKE_PALETTES[idx % SNAKE_PALETTES.length]!;
-  const headR = Math.max(5, grid.cell * 0.21);
-  const tailR = Math.max(2, grid.cell * 0.055);
-
-  g.save();
-  // Soft shadow under the snake
-  g.fillStyle = 'rgba(15, 23, 42, 0.16)';
-  for (let i = 0; i < pts.length; i++) {
-    const t = i / (pts.length - 1);
-    const r = headR * (1 - t) + tailR * t;
-    const p = pts[i]!;
-    g.beginPath();
-    g.arc(p.x + 2, p.y + 3, r, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Dark outline pass
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const t = i / (pts.length - 1);
-    const r = headR * (1 - t) + tailR * t + 1.4;
-    const p = pts[i]!;
-    g.beginPath();
-    g.arc(p.x, p.y, r, 0, Math.PI * 2);
-    g.fillStyle = dark;
-    g.fill();
-  }
-
-  // Tapered banded body from tail to head
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const t = i / (pts.length - 1);
-    const r = headR * (1 - t) + tailR * t;
-    const p = pts[i]!;
-    g.beginPath();
-    g.arc(p.x, p.y, r, 0, Math.PI * 2);
-    g.fillStyle = i % 4 < 2 ? body : stripe;
-    g.fill();
-  }
-
-  // Snake head + forked tongue + eyes
-  const h = pts[0]!;
-  const next = pts[1]!;
-  const ang = Math.atan2(h.y - next.y, h.x - next.x);
-  g.translate(h.x, h.y);
-  g.rotate(ang);
-
-  // Forked tongue
-  g.strokeStyle = '#ef4444';
-  g.lineWidth = Math.max(1.2, headR * 0.16);
-  g.lineCap = 'round';
-  g.beginPath();
-  g.moveTo(headR * 0.8, 0);
-  g.lineTo(headR * 1.45, 0);
-  g.lineTo(headR * 1.75, -headR * 0.28);
-  g.moveTo(headR * 1.45, 0);
-  g.lineTo(headR * 1.75, headR * 0.28);
-  g.stroke();
-
-  // Head oval
-  g.beginPath();
-  g.ellipse(0, 0, headR * 1.18, headR * 0.96, 0, 0, Math.PI * 2);
-  g.fillStyle = body;
-  g.fill();
-  g.lineWidth = 1.4;
-  g.strokeStyle = dark;
-  g.stroke();
-
-  // Eyes
-  const eyeX = headR * 0.34;
-  const eyeY = headR * 0.44;
-  const eyeR = Math.max(2, headR * 0.28);
-  for (const sy of [-1, 1]) {
-    g.beginPath();
-    g.arc(eyeX, sy * eyeY, eyeR, 0, Math.PI * 2);
-    g.fillStyle = '#ffffff';
-    g.fill();
-    g.beginPath();
-    g.arc(eyeX + eyeR * 0.25, sy * eyeY, eyeR * 0.55, 0, Math.PI * 2);
-    g.fillStyle = '#0f172a';
-    g.fill();
-  }
-
-  g.restore();
-}
-
-function drawStaticBoard(g: CanvasRenderingContext2D, w: number, h: number, v: SLView | null): void {
-  const nPlayers = v?.names.length ?? 2;
-  const { grid } = computeLayout(w, h, nPlayers);
-
-  // Board outer frame + shadow
-  const framePad = Math.max(6, Math.round(grid.cell * 0.16));
-  g.save();
-  roundRect(g, grid.x - framePad + 2, grid.y - framePad + 4, grid.size + framePad * 2, grid.size + framePad * 2, 14);
-  g.fillStyle = 'rgba(15, 23, 42, 0.2)';
-  g.fill();
-
-  roundRect(g, grid.x - framePad, grid.y - framePad, grid.size + framePad * 2, grid.size + framePad * 2, 14);
-  g.fillStyle = '#d97706';
-  g.fill();
-  g.lineWidth = 2;
-  g.strokeStyle = '#78350f';
-  g.stroke();
-
-  // Inner clip for tiles
-  roundRect(g, grid.x, grid.y, grid.size, grid.size, 6);
-  g.save();
-  g.clip();
-
-  const numFs = Math.max(11, Math.round(grid.cell * 0.26));
-  for (let sq = 1; sq <= 100; sq++) {
-    const { col, row } = squareToCell(sq);
-    const r = cellRect(grid, col, row);
-    let fill = TILE_COLORS[(col * 3 + row * 2) % TILE_COLORS.length]!;
-    if (sq === 1) fill = '#bbf7d0';
-    else if (sq === 100) fill = '#fde047';
-    g.fillStyle = fill;
-    g.fillRect(r.x, r.y, r.w + 0.5, r.h + 0.5);
-
-    g.strokeStyle = 'rgba(15, 23, 42, 0.14)';
-    g.lineWidth = 1;
-    g.strokeRect(r.x, r.y, r.w, r.h);
-
-    g.fillStyle = sq === 100 ? '#854d0e' : sq === 1 ? '#166534' : 'rgba(15, 23, 42, 0.72)';
-    g.font = `700 ${numFs}px ${PLAY.font}`;
-    g.textAlign = 'left';
-    g.textBaseline = 'top';
-    g.fillText(String(sq), r.x + Math.max(2, grid.cell * 0.08), r.y + Math.max(2, grid.cell * 0.06));
-  }
-
-  // Finish star on 100
-  const c100 = squarePoint(grid, 100);
-  g.fillStyle = '#ca8a04';
-  g.beginPath();
-  const sr = grid.cell * 0.24;
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rad = i % 2 === 0 ? sr : sr * 0.45;
-    const px = c100.x + grid.cell * 0.12 + Math.cos(a) * rad;
-    const py = c100.y + grid.cell * 0.14 + Math.sin(a) * rad;
-    if (i === 0) g.moveTo(px, py);
-    else g.lineTo(px, py);
-  }
-  g.closePath();
-  g.fill();
-
-  g.restore(); // unclip
-
-  if (v) {
-    // Draw ladders under snakes so crossings stay legible.
-    for (const j of v.jumps) if (j.to > j.from) drawLadder(g, grid, j);
-    let sIdx = 0;
-    for (const j of v.jumps) if (j.to < j.from) drawSnake(g, grid, j, sIdx++);
-  }
-
-  g.restore();
+interface Turn {
+  m: SLLastMove;
+  at: number;
+  /** When the animal starts to walk, when it reaches the last square of the roll, and when all is done. */
+  walk: number;
+  land: number;
+  end: number;
 }
 
 export function createUI(ctx: UICtx<SLAction, SLSettings>): GameUI<SLView> {
   let view: SLView | null = null;
   let canAct = false;
-  let lastMoves = -1;
-  let boardSig = '';
-  let pendingMoveAnim = false;
-  let trackedHopKey: string | null = null;
-  let trackedHopCount = 0;
-  let lastHopStep = 0;
-  let trackedVia: 'snake' | 'ladder' | null = null;
-  let slideSoundPlayed = false;
+  let sig = '';
+  /** Squares as shown on screen; the view is ahead of this while moves are playing. */
+  let shown: number[] = [];
+  let turns: Turn[] = [];
+  let trail: SLLastMove | null = null;
+  let until = 0;
+  let queued = false;
+  let timers: ReturnType<typeof setTimeout>[] = [];
+  let faceKey = '';
 
-  const motion = new Motion(280);
-  const dice = new DiceRoll(1, 600);
-  let lastLayout: Layout | null = null;
+  const cards = ctx.players.map((p, s) => {
+    const name = h('span', { class: 'sn-name', text: p.name });
+    const at = h('span', { class: 'sn-at' });
+    const el = h('div', { class: 'sn-card', attrs: { style: `--c: ${CRITTERS[s % CRITTERS.length]!.color}` } }, critterIcon(s, 20), h('div', { class: 'sn-who' }, name, at));
+    return { el, name, at };
+  });
+  const dieCv = h('canvas', { class: 'sn-die', attrs: { 'aria-hidden': 'true' } });
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  dieCv.width = dieCv.height = DIE * dpr;
+  const dieG = dieCv.getContext('2d');
+  dieG?.scale(dpr, dpr);
+  const rollText = h('span', { text: 'Roll' });
+  const rollBtn = h('button', { class: 'sn-roll', attrs: { type: 'button' } }, dieCv, rollText);
+  const story = h('p', { class: 'sn-story', attrs: { 'aria-live': 'polite' } });
+  const box = h('div', { class: 'sn-board' });
+  const root = h('div', { class: `sn n${ctx.players.length}` }, h('div', { class: 'sn-cards' }, ...cards.map((c) => c.el)), box, h('div', { class: 'sn-foot' }, rollBtn, story));
+  ctx.mount.append(root);
 
-  const draw = (g: CanvasRenderingContext2D, w: number, h: number, now: number) => {
+  const me = ctx.localSeats.length === 1 ? ctx.localSeats[0]! : null;
+  const who = (s: number) => (me === s ? 'You' : (view?.names[s] ?? '?'));
+  const free = () => performance.now() >= until - 10;
+
+  /** Where the animal of a playing turn is now. `size` shrinks to 0 inside a snake; `lump` is where it is in there. */
+  const place = (t: Trail, q: Turn, now: number): { x: number; y: number; size: number; lump?: { x: number; y: number } } => {
+    const m = q.m;
+    const a = squarePoint(t, m.from, m.seat);
+    if (now < q.walk) return { ...a, size: 1 };
+    const b = squarePoint(t, m.to, m.seat);
+    if (now >= q.end) return { ...b, size: 1 };
+    if (m.bustedSixes) {
+      const k = Math.min(1, (now - q.walk) / Math.max(1, q.land - q.walk));
+      const e = k * k * (3 - 2 * k);
+      return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, size: 1 };
+    }
+    if (now < q.land) {
+      const f = (now - q.walk) / STEP_MS;
+      const i = Math.min(m.path.length - 1, Math.floor(f));
+      const p = i === 0 ? a : squarePoint(t, m.path[i - 1]!, m.seat);
+      const n = squarePoint(t, m.path[i]!, m.seat);
+      const k = Math.min(1, f - i);
+      return { x: p.x + (n.x - p.x) * k, y: p.y + (n.y - p.y) * k - Math.sin(k * Math.PI) * t.cell * 0.3, size: 1 };
+    }
+    const foot = m.path.length ? squarePoint(t, m.path[m.path.length - 1]!, m.seat) : a;
+    if (m.via === 'ladder') {
+      const k = Math.min(1, (now - q.land) / (q.end - q.land));
+      return { x: foot.x + (b.x - foot.x) * k, y: foot.y + (b.y - foot.y) * k - Math.abs(Math.sin(k * Math.PI * 5)) * t.cell * 0.07, size: 1 };
+    }
+    if (m.via === 'snake' && view) {
+      const inside = now - q.land;
+      const left = q.end - now;
+      if (inside < GULP_MS) return { ...foot, size: 1 - inside / GULP_MS };
+      if (left < GULP_MS) return { ...b, size: 1 - left / GULP_MS };
+      const list = snakesOf(view.jumps);
+      const idx = Math.max(0, list.findIndex((j) => j.from === m.path[m.path.length - 1]));
+      const spine = snakeSpine(t, list[idx] ?? { from: m.from, to: m.to }, idx);
+      const f = ((inside - GULP_MS) / Math.max(1, q.end - q.land - GULP_MS * 2)) * (spine.length - 1);
+      const i = Math.min(spine.length - 2, Math.floor(f));
+      const p = spine[i]!;
+      const n = spine[i + 1]!;
+      return { ...b, size: 0, lump: { x: p.x + (n.x - p.x) * (f - i), y: p.y + (n.y - p.y) * (f - i) } };
+    }
+    return { ...foot, size: 1 };
+  };
+
+  const draw = (g: CanvasRenderingContext2D, w: number, hgt: number, now: number) => {
     const v = view;
     if (!v) return;
-    const n = v.positions.length;
-    const lay = computeLayout(w, h, n);
-    lastLayout = lay;
-    const { grid } = lay;
+    const t = fitTrail(w, hgt);
+    const c = t.cell;
+    const q = turns.find((x) => now < x.end);
 
-    // Schedule pawn hop + slide path once per new move, now that we have pixel coordinates.
-    if (pendingMoveAnim && v.lastMove) {
-      pendingMoveAnim = false;
-      const m = v.lastMove;
-      const key = `pawn:${m.seat}`;
-      const startDelay = 620;
-      if (m.bustedSixes) {
-        motion.path(
-          key,
-          [squarePoint(grid, m.from), { ...squarePoint(grid, m.to), dur: 420, hop: 0 }],
-          140,
-          { delay: startDelay, now },
-        );
-        trackedHopKey = null;
-      } else if (m.path.length > 0) {
-        const pts: PathPoint[] = [squarePoint(grid, m.from)];
-        for (const sq of m.path) {
-          pts.push({ ...squarePoint(grid, sq), dur: 135, hop: Math.max(6, grid.cell * 0.28) });
-        }
-        if (m.via === 'ladder') {
-          pts.push({ ...squarePoint(grid, m.to), dur: 440, hop: 0 });
-        } else if (m.via === 'snake') {
-          const sIdx = v.jumps.filter((j) => j.to < j.from).findIndex((j) => j.from === m.path[m.path.length - 1]);
-          const spine = snakeSpine(grid, { from: m.path[m.path.length - 1]!, to: m.to }, Math.max(0, sIdx), 14);
-          for (let i = 1; i < spine.length; i++) {
-            pts.push({ x: spine[i]!.x, y: spine[i]!.y, dur: 32, hop: 0 });
-          }
-        }
-        motion.path(key, pts, 135, { delay: startDelay, now });
-        trackedHopKey = key;
-        trackedHopCount = m.path.length;
-        lastHopStep = 0;
-        trackedVia = m.via;
-        slideSoundPlayed = false;
+    // The last walk stays on the board as dots, from a ringed square
+    if (trail && !q) {
+      const from = squarePoint(t, trail.from, trail.seat);
+      g.fillStyle = CORAL;
+      g.strokeStyle = '#fffdf0';
+      g.lineWidth = Math.max(1, c * 0.04);
+      for (const p of [from, ...trail.path.slice(0, -1).map((s) => squarePoint(t, s))]) {
+        g.beginPath();
+        g.arc(p.x, p.y, c * 0.1, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
       }
     }
 
-    // Play step-by-step hop and ladder/snake sounds synced to the animation.
-    if (trackedHopKey) {
-      const step = motion.pathStep(trackedHopKey, now);
-      if (step > lastHopStep && step <= trackedHopCount) {
-        lastHopStep = step;
-        ctx.sound('hop');
-      }
-      if (!slideSoundPlayed && trackedVia && step > trackedHopCount) {
-        slideSoundPlayed = true;
-        ctx.sound(trackedVia);
-      }
-      if (!motion.pathBusy(trackedHopKey, now)) {
-        trackedHopKey = null;
-      }
-    }
-
-    // Last move highlights on board.
-    if (v.lastMove && !v.lastMove.overshot) {
-      if (v.lastMove.from >= 1) {
-        const c = squareToCell(v.lastMove.from);
-        const r = cellRect(grid, c.col, c.row);
-        drawHighlight(g, r.x, r.y, r.w, r.h, 'last');
-      }
-      if (v.lastMove.to >= 1) {
-        const c = squareToCell(v.lastMove.to);
-        const r = cellRect(grid, c.col, c.row);
-        drawHighlight(g, r.x, r.y, r.w, r.h, 'last');
-      }
-    }
-
-    // Compute pawn target positions with neat offsets when several share a square.
-    const groups = new Map<number, Seat[]>();
-    for (let s = 0; s < n; s++) {
-      const pos = v.positions[s]!;
-      const arr = groups.get(pos) ?? [];
-      arr.push(s);
-      groups.set(pos, arr);
-    }
-
-    const targets: Pt[] = new Array(n);
-    const radii: number[] = new Array(n);
-    for (const [pos, seats] of groups) {
-      const base = squarePoint(grid, pos);
-      const count = seats.length;
-      const r = count === 1 ? grid.cell * 0.29 : count <= 3 ? grid.cell * 0.22 : grid.cell * 0.18;
-      seats.forEach((seat, idx) => {
-        if (count === 1) {
-          targets[seat] = base;
-        } else {
-          const ang = (Math.PI * 2 * idx) / count - Math.PI / 4;
-          const spread = grid.cell * (count <= 3 ? 0.2 : 0.23);
-          targets[seat] = { x: base.x + Math.cos(ang) * spread, y: base.y + Math.sin(ang) * spread };
-        }
-        radii[seat] = r;
-      });
-    }
-
-    // Draw inactive pawns first so the active player's pawn sits cleanly on top.
-    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => (a === v.turn ? 1 : b === v.turn ? -1 : a - b));
-    for (const s of order) {
-      const key = `pawn:${s}`;
-      const p = motion.at(key, targets[s]!, now);
-      const isTurn = !v.over && v.turn === s;
-      drawPawn(g, p.x, p.y, radii[s]!, seatColor(s), { selected: isTurn });
-    }
-
-    // Draw player plates around the board.
-    for (let s = 0; s < n; s++) {
-      const pos = v.positions[s]!;
-      const rank = v.finished.indexOf(s);
-      const sub = rank >= 0 ? `Finished #${rank + 1}` : pos === 0 ? 'Start' : `Square ${pos}`;
-      const sp = lay.plates[s]!;
-      drawSeatPlate(
-        g,
-        {
-          name: v.names[s] ?? `P${s + 1}`,
-          color: seatColor(s),
-          sub,
-          active: !v.over && v.turn === s,
-          out: rank >= 0,
-          badge: rank >= 0 ? `#${rank + 1}` : undefined,
-          bot: ctx.players[s]?.kind === 'bot',
-        },
-        sp.x,
-        sp.y,
-        lay.plateScale,
-        PLAY,
-      );
-    }
-
-    // Draw interactive die.
-    const df = dice.frame(now);
-    drawDie(g, df.face, lay.dieX, lay.dieY + df.offsetY * lay.dieSize, lay.dieSize, {
-      tilt: df.tilt,
-      scale: df.scale,
-      highlight: canAct && !df.rolling ? '#f59e0b' : null,
-      dim: !canAct && !df.rolling,
+    // Everyone standing still; several on one square shrink and spread out
+    const groups = new Map<number, number[]>();
+    shown.forEach((sq, s) => {
+      if (q && now >= q.walk && q.m.seat === s) return;
+      groups.set(sq, [...(groups.get(sq) ?? []), s]);
     });
-    if (canAct && !df.rolling) {
-      drawRollPrompt(g, lay.dieX, lay.dieY, lay.dieSize, v.sixStreak > 0 ? 'ROLL AGAIN' : 'TAP TO ROLL', PLAY.ink);
-    } else if (v.lastMove && !df.rolling) {
-      const who = v.names[v.lastMove.seat] ?? '';
-      drawText(g, `${who}: ${v.lastMove.roll}`, lay.dieX, lay.dieY + lay.dieSize / 2 + 12, {
-        size: 12,
-        color: PLAY.ink,
-        outline: null,
-        maxWidth: lay.landscape ? 140 : 200,
+    const turn = q ? q.m.seat : v.over ? -1 : v.turn;
+    const put = (x: number, y: number, r: number, s: number) => {
+      if (s === turn) {
+        g.beginPath();
+        g.arc(x, y, r * 1.55, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(246, 196, 83, .55)';
+        g.fill();
+        g.lineWidth = Math.max(1.5, c * 0.05);
+        g.strokeStyle = '#8a4b0f';
+        g.stroke();
+      }
+      drawCritter(g, x, y, r, s);
+    };
+    for (const [sq, seats] of groups) {
+      const n = seats.length;
+      seats.forEach((s, i) => {
+        const p = squarePoint(t, sq, s);
+        if (sq === 0 || n === 1) return put(p.x, p.y, c * 0.36, s);
+        const cols = n > 4 ? 3 : 2;
+        const rows = Math.ceil(n / cols);
+        const inRow = Math.min(cols, n - Math.floor(i / cols) * cols);
+        put(p.x + ((i % cols) - (inRow - 1) / 2) * c * (0.86 / cols), p.y + (Math.floor(i / cols) - (rows - 1) / 2) * c * 0.42, c * (n > 4 ? 0.17 : n > 2 ? 0.21 : 0.24), s);
       });
     }
+    if (q && now >= q.walk) {
+      const p = place(t, q, now);
+      if (p.lump) {
+        g.beginPath();
+        g.arc(p.lump.x, p.lump.y, c * 0.26, 0, Math.PI * 2);
+        g.fillStyle = CRITTERS[q.m.seat % CRITTERS.length]!.color;
+        g.fill();
+        g.lineWidth = Math.max(2, c * 0.07);
+        g.strokeStyle = '#2a1c33';
+        g.stroke();
+      }
+      if (p.size > 0.05) put(p.x, p.y, c * 0.36 * p.size, q.m.seat);
+    }
 
-    motion.endFrame();
-    const waitMs = Math.max(dice.remaining(now), motion.remaining(now));
-    if (waitMs > 0) table.pc.animate(waitMs);
+    // The die, with the roll of the turn being played
+    const last = q?.m.roll ?? v.lastMove?.roll ?? 1;
+    const f = q && !reducedMotion() ? diceRollFrame(last, q.at, now, ROLL_MS) : { face: last, tilt: 0, offsetY: 0 };
+    const key = `${f.face}|${f.tilt.toFixed(3)}|${f.offsetY.toFixed(3)}`;
+    if (dieG && key !== faceKey) {
+      faceKey = key;
+      paintDie(dieG, DIE, f.face, f.tilt, f.offsetY);
+    }
   };
 
-  const table = new BoardTable(ctx.mount, draw, {
-    theme: PLAY,
-    staticDraw: (g, w, h) => drawStaticBoard(g, w, h, view),
+  const pc = new TableCanvas(box, draw, (g, w, hgt) => {
+    if (view) paintBoard(g, fitTrail(w, hgt), view.jumps);
   });
 
-  const doRoll = () => {
-    if (!canAct || !view || view.over) return;
-    ctx.act({ t: 'roll' });
+  /** Leans in on the top row while someone there is on the move. */
+  const lean = (sq: number | null) => {
+    if (sq === null || reducedMotion()) return void (pc.canvas.style.transform = '');
+    const t = fitTrail(pc.w, pc.h);
+    // Close up, 1 / LEAN of the width still shows. Keep the start square in it, and as much of the way to 100 as fits.
+    const seen = 10 / LEAN;
+    const f = Math.min(1, Math.max(0, (squareToCell(sq).col + 1 - seen) / (10 - seen)));
+    pc.canvas.style.transformOrigin = `${t.x + t.size * f}px ${t.y}px`;
+    pc.canvas.style.transform = `scale(${LEAN})`;
   };
 
-  const updateBar = () => {
+  const tell = (m: SLLastMove): string => {
+    const v = view!;
+    const you = me === m.seat;
+    const s = you ? '' : 's';
+    const a = `${who(m.seat)} rolled ${m.roll}`;
+    if (m.bustedSixes) return `Three sixes! ${who(m.seat)} go${you ? '' : 'es'} back to ${m.to || 'the start'}.`;
+    if (m.overshot) return `${a}. ${you ? 'You need' : 'Needs'} exactly ${100 - m.from}.`;
+    if (m.via === 'ladder') return `${who(m.seat)} climb${s} from ${m.path[m.path.length - 1]} to ${m.to}!`;
+    if (m.via === 'snake') return `${snakeName(v.jumps, m.path[m.path.length - 1]!)} swallows ${you ? 'you' : who(m.seat)}. Down to ${m.to}.`;
+    if (m.to === 100) return `${who(m.seat)} reach${you ? '' : 'es'} the lantern!`;
+    return `${a}, now on ${m.to}.`;
+  };
+
+  /** Cards, button and story, for what is on screen now. */
+  const sync = () => {
     const v = view;
-    if (!v || !canAct || v.over) return table.bar.set([]);
-    table.bar.set([
-      {
-        label: v.sixStreak > 0 ? 'Roll again! (6)' : 'Roll Dice',
-        primary: true,
-        hint: 'Space / Enter',
-        onClick: doRoll,
-      },
-    ]);
+    if (!v) return;
+    const busy = !free();
+    const playing = busy ? turns.find((q) => performance.now() < q.end) : undefined;
+    const turn = playing ? playing.m.seat : v.over ? -1 : v.turn;
+    cards.forEach((c, s) => {
+      const rank = v.finished.indexOf(s);
+      const there = shown[s]!;
+      const at = there === 100 && rank >= 0 ? ordinal(rank + 1) : there ? `${there}` : '';
+      c.at.textContent = me === s ? (at ? `You: ${at}` : 'You') : there === 100 ? at : at ? `on ${at}` : 'at start';
+      c.el.classList.toggle('active', turn === s);
+      c.el.classList.toggle('done', there === 100);
+    });
+    root.style.setProperty('--climb', String(Math.max(0, ...shown) / 100));
+    const can = canAct && !busy;
+    rollBtn.disabled = !can;
+    rollText.textContent = can ? (v.sixStreak > 0 ? 'Roll again' : 'Roll') : 'Wait';
+    rollBtn.classList.toggle('over', v.over);
+    if (busy) return;
+    const m = v.lastMove;
+    if (!m) story.textContent = canAct ? 'Tap the die to set off.' : `${v.names[v.turn]} goes first.`;
+    else story.textContent = `${tell(m)}${m.extraTurn && !v.over ? (me === m.seat ? ' A six: roll again.' : ' A six: one more roll.') : ''}`;
   };
 
-  const onDown = (e: PointerEvent) => {
-    if (!canAct || !view || !lastLayout) return;
-    const p = table.pc.point(e);
-    if (hitDie(lastLayout.dieX, lastLayout.dieY, lastLayout.dieSize, p, 12)) {
-      doRoll();
-    }
+  const clear = () => {
+    timers.forEach(clearTimeout);
+    timers = [];
+    turns = [];
+    lean(null);
+  };
+  const later = (at: number, fn: () => void) => {
+    const ms = at - performance.now();
+    if (ms < 8) fn();
+    else timers.push(setTimeout(fn, ms));
   };
 
-  const onKey = (e: KeyboardEvent) => {
+  const roll = () => {
     if (!canAct || !view || view.over) return;
-    const tag = (document.activeElement as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === ' ' || (e.key === 'Enter' && !e.defaultPrevented)) {
-      e.preventDefault();
-      doRoll();
-    }
+    if (free()) ctx.act({ t: 'roll' });
+    else queued = true; // tapped while the last move was still playing
   };
-
-  table.pc.canvas.addEventListener('pointerdown', onDown);
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.key !== ' ' && e.key !== 'Enter') || !canAct || document.querySelector('.modal')) return;
+    const el = document.activeElement;
+    if (el && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName)) return;
+    e.preventDefault();
+    if (!e.repeat) roll();
+  };
+  rollBtn.addEventListener('click', roll);
   window.addEventListener('keydown', onKey);
+
+  const start = (m: SLLastMove, now: number) => {
+    const calm = reducedMotion();
+    const at = Math.max(now, until);
+    const walk = at + (calm ? 0 : ROLL_MS);
+    const dist = Math.abs(m.to - (m.path[m.path.length - 1] ?? m.from));
+    const land = walk + (calm ? 0 : m.bustedSixes ? 450 : m.path.length * STEP_MS);
+    let end = land;
+    if (!calm && m.via === 'ladder') end += 420 + dist * 9;
+    if (!calm && m.via === 'snake') end += GULP_MS * 2 + 380 + dist * 9;
+    if (m.overshot || m.bustedSixes) end += READ_MS;
+    const q: Turn = { m, at, walk, land, end };
+    turns = [...turns.filter((x) => now < x.end), q];
+    until = end;
+    later(at, () => {
+      trail = null;
+      playTrail('die');
+      story.textContent = `${who(m.seat)} ${me === m.seat ? 'roll' : 'rolls'}…`;
+      if (m.from >= 90 && m.path.length) lean(m.from);
+      sync();
+    });
+    if (!calm) m.path.forEach((_, i) => later(walk + (i + 0.85) * STEP_MS, () => playTrail('step', i)));
+    later(m.overshot || m.bustedSixes ? walk : land, () => {
+      if (m.via || m.overshot || m.bustedSixes) story.textContent = tell(m);
+      if (m.via === 'ladder') playTrail('ladder');
+      else if (m.via === 'snake') playTrail('gulp');
+      else if (m.overshot || m.bustedSixes) playTrail('stuck');
+      else if (m.to === 100) playTrail('home');
+      else if (m.extraTurn) playTrail('six');
+    });
+    if (m.via === 'snake') later(land + (calm ? 0 : GULP_MS), () => playTrail('snake'));
+    later(end, () => {
+      shown = shown.map((p, s) => (s === m.seat ? m.to : p));
+      trail = m;
+      lean(null);
+      sync();
+      pc.redraw();
+      if (queued && free()) {
+        queued = false;
+        roll();
+      }
+    });
+    pc.animate(until - now + 60);
+  };
 
   return {
     update(v, _viewer, act) {
-      const sig = v.jumps.map((j) => `${j.from}-${j.to}`).join(',');
-      if (sig !== boardSig) {
-        boardSig = sig;
-        table.pc.invalidateStatic();
-      }
-      if (lastMoves >= 0 && v.moves > lastMoves && v.lastMove) {
-        dice.start(v.lastMove.roll, performance.now(), 600);
-        ctx.sound('dice');
-        pendingMoveAnim = true;
-        if (v.lastMove.bustedSixes) ctx.sound('error');
-      } else if (lastMoves < 0 || v.moves < lastMoves) {
-        dice.set(v.lastMove?.roll ?? 1);
-        pendingMoveAnim = false;
-        trackedHopKey = null;
-      }
+      const prev = view;
+      const now = performance.now();
       view = v;
-      canAct = act;
-      lastMoves = v.moves;
-      updateBar();
-      table.pc.animate(700);
-      table.pc.redraw();
+      canAct = act && !v.over;
+      const key = v.jumps.map((j) => `${j.from}-${j.to}`).join();
+      if (key !== sig) {
+        sig = key;
+        pc.invalidateStatic();
+      }
+      if (prev && v.moves === prev.moves + 1 && v.lastMove && until - now < MAX_LAG_MS) start(v.lastMove, now);
+      else if (!prev || v.moves !== prev.moves) {
+        clear();
+        until = 0;
+        queued = false;
+        shown = v.positions.slice();
+        trail = v.lastMove;
+      }
+      sync();
+      pc.redraw();
     },
+    settleMs: () => Math.max(0, until - performance.now()),
     destroy() {
-      table.pc.canvas.removeEventListener('pointerdown', onDown);
+      clear();
+      rollBtn.removeEventListener('click', roll);
       window.removeEventListener('keydown', onKey);
-      table.destroy();
+      pc.destroy();
+      root.remove();
     },
   };
 }

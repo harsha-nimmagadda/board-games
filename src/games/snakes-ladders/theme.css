@@ -1,0 +1,136 @@
+/* Snakes & Ladders: "River to treetop". Everything is scoped to this game. */
+html[data-game="snakes-ladders"] {
+  --bg: #1f6f5c; --panel: #fdf6df; --panel-2: #fffdf0; --input-bg: #fffdf0;
+  --border: #b98a4b; --border-soft: rgba(93, 55, 20, .25);
+  --text: #2c2438; --dim: #5e5566; --accent: #a8401d; --accent-ink: #fffdf0; --danger: #a8401d;
+  --font: Andika, system-ui, sans-serif; --font-display: Grandstander, system-ui, sans-serif;
+  color-scheme: light; background: #1f6f5c;
+}
+html[data-game="snakes-ladders"] body { background: linear-gradient(#4b2e5a, #1f6f5c 62%, #2b8a9a) fixed; color: #2c2438; }
+html[data-game="snakes-ladders"] :is(h1, h2, h3, .modal-title) { font-family: Grandstander, sans-serif; font-weight: 800; }
+html[data-game="snakes-ladders"] ::placeholder { color: #7a7080; }
+html[data-game="snakes-ladders"] .mbar { background: #33203f; color: #fdf6df; border-bottom: 3px solid #f6c453; }
+html[data-game="snakes-ladders"] .mbar-title h2 { color: #fdf6df; }
+html[data-game="snakes-ladders"] .mbar-title h2 { line-height: 1.05; padding-top: 3px; }
+html[data-game="snakes-ladders"] .mbar-status { line-height: 1.25; color: #d8cadf; }
+html[data-game="snakes-ladders"] .mbar-status.my-turn { color: #f6c453; animation: none; }
+html[data-game="snakes-ladders"] :is(.btn, .icon-btn, .modal-close) { border: 2.5px solid #5d3714; border-radius: 16px; background: #fffdf0; color: #2c2438; font-weight: 700; box-shadow: 0 3px 0 #5d3714; }
+html[data-game="snakes-ladders"] :is(.btn, .icon-btn, .modal-close):hover:not(:disabled) { background: #fff3c9; }
+html[data-game="snakes-ladders"] :is(.btn, .icon-btn, .modal-close):active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #5d3714; }
+html[data-game="snakes-ladders"] .btn.primary { background: #f6c453; color: #2c2438; }
+html[data-game="snakes-ladders"] .btn.primary:hover:not(:disabled) { background: #ffd879; }
+html[data-game="snakes-ladders"] :is(.btn small, .btn span) { color: inherit; }
+html[data-game="snakes-ladders"] :is(.btn, .icon-btn, .modal-close, .sn-roll):focus-visible { outline: 3px solid #e4633f; outline-offset: 2px; }
+html[data-game="snakes-ladders"] .mbar .icon-btn { background: #523662; border-color: #7a5a8c; color: #fdf6df; box-shadow: none; }
+html[data-game="snakes-ladders"] :is(.panel, .modal, .tips) { background: #fdf6df; border: 3px solid #5d3714; border-radius: 20px; color: #2c2438; box-shadow: 0 10px 28px rgba(20, 10, 30, .45); }
+html[data-game="snakes-ladders"] .panel { box-shadow: none; }
+html[data-game="snakes-ladders"] .seg.on { background: #1f6f5c; color: #fffdf0; }
+html[data-game="snakes-ladders"] .seg.on * { color: #fffdf0; }
+html[data-game="snakes-ladders"] .howto :is(h3, .rules, .rules *) { color: #fdf6df; }
+
+.sn-critter { flex: none; display: block; width: 36px; height: 36px; }
+
+/* start screen */
+.sn-hero { position: relative; width: 100%; box-sizing: border-box; height: clamp(196px, 56vw, 260px); overflow: hidden; border: 3px solid #5d3714; border-radius: 20px; background: #1f6f5c; color: #fdf6df; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.sn-hero-art { position: absolute; inset: 0; }
+.sn-hero-art svg { width: 100%; height: 100%; display: block; }
+.sn-hero-title { position: relative; margin: 0; font: 800 clamp(2.7rem, 14vw, 4.6rem)/.86 Grandstander, sans-serif; color: #fdf6df; -webkit-text-stroke: 9px #33203f; paint-order: stroke fill; }
+.sn-hero-title span { display: block; }
+.sn-hero-title small { display: block; font-size: .42em; line-height: 1; color: #f6c453; -webkit-text-stroke-width: 6px; }
+.sn-hero-sub { position: relative; margin: 8px 16px 0; padding: 1px 12px 3px; border-radius: 10px; background: #33203f; text-wrap: balance; line-height: 1.35; }
+
+/* match */
+.sn { --climb: 0; position: relative; flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: grid; gap: 6px; padding: 7px 5px 6px; grid-template: 'cards' auto 'board' minmax(0, 1fr) 'foot' auto / minmax(0, 1fr); }
+/* The sky gets lighter as the leader climbs */
+.sn::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#ffb765, #f6d58a 45%, #8fd0b4); opacity: calc(var(--climb) * .75); transition: opacity 1.2s; pointer-events: none; }
+.sn > * { position: relative; }
+.sn-cards { grid-area: cards; display: grid; gap: 5px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sn.n3 .sn-cards, .sn.n5 .sn-cards, .sn.n6 .sn-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sn-card { min-width: 0; display: flex; align-items: center; gap: 5px; padding: 2px 6px 2px 3px; border: 2.5px solid #5d3714; border-radius: 13px; background: #fdf6df; box-sizing: border-box; }
+.sn-who { min-width: 0; line-height: 1.15; }
+.sn-who span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sn-name { font-weight: 700; font-size: .95rem; }
+.sn-at { font-size: .85rem; color: #5e5566; }
+.sn-card.active { background: #f6c453; box-shadow: 0 0 0 2.5px #fffdf0; }
+.sn-card.active .sn-at { color: #2c2438; }
+.sn-board { grid-area: board; display: flex; min-width: 0; min-height: 0; overflow: hidden; border-radius: 10px; }
+.sn-board canvas { transition: transform .35s ease-in-out; }
+.sn-foot { grid-area: foot; display: flex; align-items: center; gap: 10px; min-height: 68px; }
+.sn-roll { flex: none; display: flex; align-items: center; gap: 4px; height: 66px; min-width: 150px; padding: 0 14px 0 4px; border: 3px solid #5d3714; border-radius: 18px; background: #f6c453; color: #2c2438; font: 800 1.2rem/1.05 Grandstander, sans-serif; text-align: left; box-shadow: 0 4px 0 #5d3714; cursor: pointer; }
+.sn-roll:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #5d3714; }
+.sn-roll:disabled { background: #cfc3b0; color: #5a4f45; cursor: default; box-shadow: none; }
+.sn-die { flex: none; width: 60px; height: 60px; }
+.sn-roll.over span { display: none; }
+.sn-roll.over { min-width: 0; padding-right: 4px; }
+.sn-story { flex: 1; min-width: 0; min-height: 60px; margin: 0; padding: 4px 12px; box-sizing: border-box; display: flex; align-items: center; border-radius: 14px; background: #fdf6df; font-size: 1rem; line-height: 1.25; }
+html[data-game]:has(.sn) .strip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (orientation: landscape) and (min-width: 560px) {
+  .sn { grid-template: 'board cards' auto 'board foot' auto 'board .' minmax(0, 1fr) / minmax(0, calc((100dvh - 62px) * .92)) clamp(230px, 40vw, 330px); justify-content: center; column-gap: 16px; row-gap: 10px; }
+  .sn .sn-cards, .sn.n3 .sn-cards, .sn.n5 .sn-cards, .sn.n6 .sn-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sn-foot { flex-direction: column; align-items: stretch; }
+  .sn-roll { justify-content: center; }
+}
+@media (min-width: 900px) and (min-height: 560px) {
+  .sn-card { padding: 6px 10px 6px 6px; gap: 9px; }
+  .sn-card .sn-critter { width: 46px; height: 46px; }
+  .sn-name { font-size: 1.1rem; }
+  .sn-at { font-size: 1rem; }
+  .sn-story { font-size: 1.15rem; min-height: 74px; }
+  .sn-roll { height: 80px; font-size: 1.5rem; }
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .sn { padding: 4px 5px; row-gap: 7px; }
+  .sn-story { min-height: 52px; font-size: .95rem; }
+  .sn-roll { height: 60px; }
+  .sn-die { width: 52px; height: 52px; }
+}
+html[data-game="snakes-ladders"] .turn-banner { padding: 6px 24px 2px; font: 800 1.8rem/1.3 Grandstander, sans-serif; border: 3px solid #5d3714; border-radius: 18px; background: #fdf6df; color: #2c2438; box-shadow: 0 5px 0 #5d3714; }
+@media (orientation: portrait) { html[data-game="snakes-ladders"] .tips { bottom: 92px; } }
+@media (orientation: landscape) and (min-width: 560px) {
+  html[data-game="snakes-ladders"] .turn-banner { left: 33%; }
+  html[data-game="snakes-ladders"] .tips { left: 33%; }
+}
+
+/* results */
+html[data-game="snakes-ladders"] .modal.results { width: min(620px, calc(100% - 10px)); }
+html[data-game="snakes-ladders"] .modal.results .result-text { display: none; } /* the places say it */
+.sn-res { display: flex; gap: 16px; align-items: center; }
+.sn-map { flex: none; width: 250px; height: 274px; }
+.sn-figures { flex: 1; min-width: 0; }
+.sn-places { list-style: none; margin: 0; padding: 0; }
+.sn-places li { display: flex; align-items: center; gap: 8px; padding: 1px 8px 1px 3px; border-radius: 10px; }
+.sn-places li.won { background: #f6c453; }
+.sn-places .sn-critter { width: 30px; height: 30px; }
+.sn-places b { flex: none; width: 2.1em; }
+.sn-places span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sn-places i { flex: none; font-style: normal; font-variant-numeric: tabular-nums; }
+.sn-figures dl { margin: 6px 0 0; border-top: 2px solid #d9b98a; padding: 5px 3px 0; }
+.sn-figures dl div { display: flex; justify-content: space-between; gap: 10px; line-height: 1.45; }
+.sn-figures dt { flex: none; color: #5e5566; }
+.sn-figures dd { min-width: 0; margin: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 559px) {
+  .sn-res { flex-direction: column; gap: 8px; }
+  .sn-figures { width: 100%; }
+}
+@media (max-width: 559px) and (max-height: 700px) {
+  .sn-map { width: 200px; height: 219px; }
+  .sn-res:is(.n4, .n5, .n6) .sn-map { width: 132px; height: 145px; }
+  .sn-res:is(.n5, .n6) .sn-places .sn-critter { width: 25px; height: 25px; }
+  .sn-places li { line-height: 1.3; }
+}
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .sn-hero { height: 150px; }
+  .sn-hero-title { font-size: 2.9rem; }
+  .sn-hero-title :is(span, small) { display: inline; }
+  .sn-hero-title small { margin: 0 .35em; }
+  html[data-game="snakes-ladders"] .modal.results .modal-head { padding: 6px 16px 4px; }
+  html[data-game="snakes-ladders"] .modal.results .modal-body { padding: 0 16px 6px; }
+  html[data-game="snakes-ladders"] .modal.results .modal-foot { padding: 7px 16px 11px; }
+  .sn-map { width: 168px; height: 184px; }
+  .sn-places .sn-critter { width: 23px; height: 23px; }
+  .sn-places li { line-height: 1.2; padding: 0 5px 0 1px; gap: 5px; }
+  .sn-places b { width: 1.9em; }
+  .sn-res:is(.n5, .n6) .sn-places { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
+}

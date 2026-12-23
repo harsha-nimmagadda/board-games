@@ -53,6 +53,9 @@ export interface SLLastMove {
   finishedRank: number | null;
 }
 
+/** Longest route kept for each player; far more than a normal game needs. */
+export const ROUTE_MAX = 600;
+
 export interface SLState {
   names: string[];
   positions: number[];
@@ -63,6 +66,10 @@ export interface SLState {
   finished: Seat[];
   lastMove: SLLastMove | null;
   moves: number;
+  /** Squares each player stood on, in order. A snake's head or a ladder's foot is always followed by its other end. */
+  routes: number[][];
+  /** How many times each player rolled. */
+  rolls: number[];
   over: boolean;
   settings: SLSettings;
   rng: number;
@@ -86,6 +93,8 @@ export function init(players: PlayerInfo[], st: SLSettings, seed: number): SLSta
     finished: [],
     lastMove: null,
     moves: 0,
+    routes: players.map(() => []),
+    rolls: players.map(() => 0),
     over: false,
     settings,
     rng: rng.state(),
@@ -98,6 +107,22 @@ function nextActiveSeat(current: Seat, n: number, finished: readonly Seat[]): Se
     if (!finished.includes(s)) return s;
   }
   return current;
+}
+
+const bump = (rolls: readonly number[], seat: Seat) => rolls.map((n, i) => (i === seat ? n + 1 : n));
+const walk = (routes: readonly number[][], seat: Seat, ...to: number[]) => routes.map((q, i) => (i === seat ? [...q, ...to].slice(-ROUTE_MAX) : q));
+
+/** The biggest climb and the worst bite on the way, or null. */
+export function highlights(route: readonly number[], jumps: readonly SLJump[]): { climb: SLJump | null; bite: SLJump | null } {
+  let climb: SLJump | null = null;
+  let bite: SLJump | null = null;
+  for (let i = 0; i + 1 < route.length; i++) {
+    const j = jumps.find((q) => q.from === route[i] && q.to === route[i + 1]);
+    if (!j) continue;
+    if (j.to > j.from && (!climb || j.to - j.from > climb.to - climb.from)) climb = j;
+    if (j.to < j.from && (!bite || j.from - j.to > bite.from - bite.to)) bite = j;
+  }
+  return { climb, bite };
 }
 
 /** Apply a single die roll for `seat`. Returns null if illegal or out of turn. */
@@ -135,6 +160,8 @@ export function rollDice(s: SLState, seat: Seat): SLState | null {
         finishedRank: null,
       },
       moves: s.moves + 1,
+      routes: walk(s.routes, seat, s.turnStartPos),
+      rolls: bump(s.rolls, seat),
       rng: rng.state(),
     };
   }
@@ -218,6 +245,8 @@ export function rollDice(s: SLState, seat: Seat): SLState | null {
       finishedRank,
     },
     moves: s.moves + 1,
+    routes: overshot ? s.routes : walk(s.routes, seat, ...(via ? [landed, to] : [to])),
+    rolls: bump(s.rolls, seat),
     over,
     rng: rng.state(),
   };
@@ -234,6 +263,8 @@ export function view(s: SLState): SLView {
     finished: s.finished,
     lastMove: s.lastMove,
     moves: s.moves,
+    routes: s.routes,
+    rolls: s.rolls,
     over: s.over,
     settings: s.settings,
   };
@@ -241,7 +272,7 @@ export function view(s: SLState): SLView {
 
 export function parseView(x: unknown): SLView | null {
   if (!isObj(x)) return null;
-  const { names, positions, jumps, turn, turnStartPos, sixStreak, finished, lastMove, moves, over, settings } = x;
+  const { names, positions, jumps, turn, turnStartPos, sixStreak, finished, lastMove, moves, routes, rolls, over, settings } = x;
   if (!Array.isArray(names) || names.length < 2 || names.length > 6) return null;
   if (!names.every((nm) => typeof nm === 'string' && nm.length <= 40)) return null;
   const n = names.length;
@@ -253,6 +284,8 @@ export function parseView(x: unknown): SLView | null {
   if (!isValidBoard(jumps as SLJump[])) return null;
   if (!isInt(turn, 0, n - 1) || !isInt(turnStartPos, 0, 100) || !isInt(sixStreak, 0, 2)) return null;
   if (!isIntArray(finished, null, 0, n - 1) || finished.length > n || new Set(finished).size !== finished.length) return null;
+  if (!Array.isArray(routes) || routes.length !== n || !routes.every((q) => isIntArray(q, null, 0, 100) && q.length <= ROUTE_MAX)) return null;
+  if (!isIntArray(rolls, n, 0, 1e7)) return null;
   if (!isInt(moves, 0, 1e7) || typeof over !== 'boolean') return null;
   if (!isObj(settings)) return null;
   if (settings.board !== 'classic' && settings.board !== 'random') return null;
@@ -282,7 +315,14 @@ export function parseView(x: unknown): SLView | null {
   return x as unknown as SLView;
 }
 
-const ordinal = (k: number): string => (k === 1 ? '1st' : k === 2 ? '2nd' : k === 3 ? '3rd' : `${k}th`);
+export const ordinal = (k: number): string => (k === 1 ? '1st' : k === 2 ? '2nd' : k === 3 ? '3rd' : `${k}th`);
+
+/** Everyone in order: those who arrived first, then by square. Players level on a square share a place. */
+export function standings(v: SLView): { seat: Seat; place: number }[] {
+  const rest = v.positions.map((_, s) => s).filter((s) => !v.finished.includes(s)).sort((a, b) => v.positions[b]! - v.positions[a]! || a - b);
+  const order = [...v.finished, ...rest];
+  return order.map((seat, i) => ({ seat, place: v.finished.includes(seat) ? i + 1 : order.findIndex((s) => !v.finished.includes(s) && v.positions[s] === v.positions[seat]) + 1 }));
+}
 
 export function summary(v: SLView): ViewSummary {
   const n = v.positions.length;
@@ -292,25 +332,7 @@ export function summary(v: SLView): ViewSummary {
     return pos === 0 ? 'Start' : pos;
   });
 
-  let status: string | undefined;
-  const m = v.lastMove;
-  if (m) {
-    const who = v.names[m.seat] ?? '?';
-    if (m.bustedSixes) {
-      status = `${who} rolled three 6s · back to ${m.to === 0 ? 'Start' : m.to}`;
-    } else if (m.overshot) {
-      status = `${who} rolled ${m.roll} · overshot 100`;
-    } else if (m.via === 'ladder') {
-      status = `${who} rolled ${m.roll} · ladder to ${m.to}!`;
-    } else if (m.via === 'snake') {
-      status = `${who} rolled ${m.roll} · snake to ${m.to}`;
-    } else if (m.finishedRank !== null) {
-      status = `${who} rolled ${m.roll} · reached 100!`;
-    } else {
-      status = `${who} rolled ${m.roll} · to ${m.to}`;
-    }
-    if (m.extraTurn && !v.over) status += ' · roll again!';
-  }
+  const status = v.over ? `${v.names[v.finished[0]!]} reached 100` : `${v.names[v.turn]}'s turn`;
 
   if (!v.over) {
     return { toAct: [v.turn], scores, status, outcome: null };
@@ -319,11 +341,9 @@ export function summary(v: SLView): ViewSummary {
   const winner = v.finished[0]!;
   let text: string;
   if (v.settings.playToEnd && n > 2) {
-    const rest = Array.from({ length: n }, (_, i) => i).filter((i) => !v.finished.includes(i));
-    const order = [...v.finished, ...rest];
-    text = order.map((s, idx) => `${ordinal(idx + 1)} ${v.names[s]}`).join(' · ');
+    text = standings(v).map((q) => `${ordinal(q.place)} ${v.names[q.seat]}`).join(' · ');
   } else {
-    text = `${v.names[winner]} wins in ${v.moves} rolls`;
+    text = `Reached 100 in ${v.rolls[winner]} rolls`;
   }
 
   return {
@@ -345,5 +365,5 @@ export const engine: GameEngine<SLState, SLAction, SLView, SLSettings> = {
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 700,
+  botDelayMs: 1200,
 };

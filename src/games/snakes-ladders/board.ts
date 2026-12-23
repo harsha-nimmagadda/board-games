@@ -100,12 +100,27 @@ export function isValidBoard(jumps: readonly SLJump[]): boolean {
   return isBoardWinnable(jumps);
 }
 
+/** How hard a board is to read: each pair of snakes or ladders that cross counts 1, and long ones add a little. */
+export function tangle(jumps: readonly SLJump[]): number {
+  const seg = jumps.map((j) => [squareToCell(j.from), squareToCell(j.to)] as const);
+  type P = { col: number; row: number };
+  const side = (a: P, b: P, c: P) => Math.sign((b.col - a.col) * (c.row - a.row) - (b.row - a.row) * (c.col - a.col));
+  let sum = 0;
+  seg.forEach(([a, b], i) => {
+    sum += Math.hypot(a.col - b.col, a.row - b.row) / 20;
+    for (const [c, e] of seg.slice(i + 1)) if (side(a, b, c) !== side(a, b, e) && side(c, e, a) !== side(c, e, b)) sum++;
+  });
+  return sum;
+}
+
 /**
- * Generate a seeded random 10×10 board:
+ * Generate a seeded random 10×10 board (the least tangled of several):
  * 8–10 snakes, 7–9 ladders, no snake/ladder starting on 1 or 100 or on another's end, no loops, guaranteed winnable.
  */
 export function generateRandomBoard(rng: Rng): SLJump[] {
-  for (let attempt = 0; attempt < 25; attempt++) {
+  let best: SLJump[] | null = null;
+  let least = Infinity;
+  for (let attempt = 0; attempt < 60; attempt++) {
     const snakeTarget = 8 + rng.int(3); // 8..10
     const ladderTarget = 7 + rng.int(3); // 7..9
     const used = new Set<number>([1, 100]);
@@ -164,8 +179,12 @@ export function generateRandomBoard(rng: Rng): SLJump[] {
       jumps.filter((j) => j.to < j.from).length === snakeTarget &&
       isValidBoard(jumps)
     ) {
-      return jumps;
+      const t = tangle(jumps);
+      if (t < least) {
+        least = t;
+        best = jumps;
+      }
     }
   }
-  return CLASSIC_JUMPS.map((j) => ({ ...j }));
+  return best ?? CLASSIC_JUMPS.map((j) => ({ ...j }));
 }
