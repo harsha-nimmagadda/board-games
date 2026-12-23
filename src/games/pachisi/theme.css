@@ -1,0 +1,104 @@
+/* Pachisi: "The stitched cloth". Everything is scoped to this game. */
+html[data-game="pachisi"] {
+  --bg: #8d8577; --panel: #f4e4c4; --panel-2: #fbf1dc; --input-bg: #fbf1dc;
+  --border: #7b1e2b; --border-soft: rgba(123, 30, 43, .28);
+  --text: #2f1015; --dim: #6b4238; --accent: #7b1e2b; --accent-ink: #fbf1dc; --danger: #a3271f;
+  --font: Mukta, system-ui, sans-serif; --font-display: 'Yatra One', Georgia, serif;
+  color-scheme: light; background: #8d8577;
+}
+/* flagstones */
+html[data-game="pachisi"] body {
+  color: var(--text);
+  background: #8d8577 linear-gradient(rgba(47, 16, 21, .16) 2px, transparent 2px) 0 0 / 100% 150px fixed;
+  background-image: linear-gradient(rgba(47, 16, 21, .16) 2px, transparent 2px), linear-gradient(100deg, rgba(47, 16, 21, .13) 2px, transparent 3px);
+  background-size: 100% 150px, 210px 100%;
+}
+html[data-game="pachisi"] :is(h1, h2, h3, .modal-title) { letter-spacing: 0; font-weight: 400; }
+html[data-game="pachisi"] select option { background: #fbf1dc; }
+html[data-game="pachisi"] ::placeholder { color: #7b5a4c; }
+html[data-game="pachisi"] .mbar { background: #7b1e2b; color: #fbf1dc; border-bottom: 3px dashed #e08a1e; }
+html[data-game="pachisi"] .mbar-title h2 { color: #fbf1dc; }
+html[data-game="pachisi"] .mbar-status { color: #ecd3b4; }
+html[data-game="pachisi"] .mbar-status.my-turn { color: #ffc56e; animation: none; }
+html[data-game="pachisi"] :is(.btn, .icon-btn, .modal-close) { border: 1.5px solid #7b1e2b; border-radius: 6px; background: #fbf1dc; color: #5a1420; box-shadow: none; font-weight: 700; outline: 1.5px dashed transparent; outline-offset: -5px; }
+html[data-game="pachisi"] :is(.btn, .icon-btn):hover:not(:disabled) { background: #fff; border-color: #7b1e2b; outline-color: #e08a1e; }
+html[data-game="pachisi"] .btn.primary { background: #7b1e2b; color: #fbf1dc; outline-color: #e08a1e; }
+html[data-game="pachisi"] .btn.primary:hover:not(:disabled) { background: #942838; }
+html[data-game="pachisi"] :is(.btn, .icon-btn, .modal-close):focus-visible { outline: 3px solid #24406e; outline-offset: 1px; }
+html[data-game="pachisi"] .mbar .icon-btn { background: transparent; border-color: #ecd3b4; color: #fbf1dc; }
+html[data-game="pachisi"] :is(.panel, .modal, .tips) { background: #f4e4c4; border: 2px solid #7b1e2b; border-radius: 8px; color: #2f1015; outline: 2px dashed #c8751a; outline-offset: -8px; box-shadow: 0 5px 12px rgba(47, 16, 21, .35); }
+html[data-game="pachisi"] .panel { padding: 18px; }
+html[data-game="pachisi"] .seg.on { background: #f0c47c; }
+
+html[data-game="pachisi"] .howto { padding: 12px 16px; background: rgba(244, 228, 196, .9); border-radius: 8px; }
+
+/* start screen */
+.pa-hero { width: 100%; }
+.pa-cloth { box-sizing: border-box; padding: 16px 12px 12px; text-align: center; color: #fbf1dc; background: #7b1e2b; border-radius: 4px; outline: 2px dashed #e08a1e; outline-offset: -8px; box-shadow: 0 6px 12px rgba(47, 16, 21, .4); border-inline: 9px solid #5a1420; }
+.pa-hero-title { margin: 0; font: 400 clamp(3.2rem, 15vw, 4.8rem)/1.05 'Yatra One', serif; color: #f3a63f; }
+.pa-hero-sub { margin: 0 0 8px; font-weight: 600; }
+.pa-hero-row { display: flex; align-items: center; justify-content: center; gap: clamp(2px, 2vw, 22px); }
+.pa-hero-pieces { display: flex; gap: 2px; }
+@media (max-width: 380px) { .pa-hero-row canvas { flex: none; } .pa-hero-row > canvas { width: 62px !important; height: 43px !important; } .pa-hero-pieces canvas { width: 36px !important; height: 36px !important; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pa-cloth, html[data-game="pachisi"] .cross-board { animation: pa-unroll .7s cubic-bezier(.3, .8, .4, 1) both; }
+}
+@keyframes pa-unroll { from { clip-path: inset(-20px 46%); } to { clip-path: inset(-20px -20px); } }
+
+/* match */
+html[data-game="pachisi"] .cross-card { background: #f4e4c4; border: 1.5px solid rgba(47, 16, 21, .45); border-left: 7px solid var(--seat); border-radius: 6px; }
+html[data-game="pachisi"] .cross-card.active { background: #fffaf0; border-color: #2f1015; border-left-color: var(--seat); box-shadow: 0 0 0 3px var(--seat); }
+html[data-game="pachisi"] .cross-side { color: #6b4238; font-weight: 500; }
+html[data-game="pachisi"] .cross-pips { color: var(--seat-dark); }
+@media (max-width: 400px) { html[data-game="pachisi"] .cross-card { gap: 5px; padding-right: 6px; } html[data-game="pachisi"] .cross-mark { width: 31px; height: 31px; } }
+html[data-game="pachisi"] .cross-tray { background: #f4e4c4; border: 2px solid #7b1e2b; border-radius: 8px; gap: 10px; padding: 7px 9px; }
+@media (orientation: portrait) { html[data-game="pachisi"] .cross-tray { min-height: 106px; } }
+html[data-game="pachisi"] .cross-throw { border: 2px solid rgba(47, 16, 21, .3); border-radius: 10px; background: #b9b0a0; }
+html[data-game="pachisi"] .cross-throw.ready { border-color: #7b1e2b; box-shadow: 0 0 0 3px #e08a1e; }
+html[data-game="pachisi"] .cross-throw:focus-visible { outline: 3px solid #24406e; outline-offset: 3px; }
+html[data-game="pachisi"] .cross-say { font-size: 1.05rem; line-height: 1.2; }
+html[data-game="pachisi"] .cross-chip { border: 1.5px solid #7b1e2b; border-radius: 17px; background: #fbf1dc; color: #5a1420; }
+html[data-game="pachisi"] .cross-chip.on { background: #7b1e2b; color: #fbf1dc; }
+@media (min-width: 900px) { html[data-game="pachisi"] .cross { gap: 10px; column-gap: 16px; } html[data-game="pachisi"] .cross-say { font-size: 1.2rem; } }
+html[data-game="pachisi"] .turn-banner { top: 50%; padding: 5px 24px; font: 400 1.35rem/1.4 'Yatra One', serif; border: 0; border-radius: 4px; background: #7b1e2b; color: #fbf1dc; outline: 2px dashed #e08a1e; outline-offset: -6px; box-shadow: 0 0 0 3px var(--ink), 0 6px 12px rgba(47, 16, 21, .45); transform: translate(-50%, -50%); animation-name: pa-banner; }
+@media (orientation: portrait) { html[data-game="pachisi"] .turn-banner { top: 44%; } }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="pachisi"] .turn-banner { left: 33%; } }
+@keyframes pa-banner { 0% { opacity: 0; transform: translate(-50%, -50%) scaleX(.2); } 14% { opacity: 1; transform: translate(-50%, -50%); } 80% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }
+html[data-game="pachisi"] .tips { bottom: auto; top: calc(50% - 40px); translate: 0 -50%; padding: 18px; }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="pachisi"] .tips { left: 33%; } }
+
+/* results */
+html[data-game="pachisi"] .modal.results { width: min(480px, 100%); }
+.pa-map { margin: 0 0 4px; text-align: center; }
+.pa-map canvas { display: block; margin: 0 auto; }
+.pa-map figcaption { font-size: .82rem; color: #6b4238; margin-top: 2px; }
+.pa-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pa-table th { font-size: .82rem; font-weight: 600; color: #6b4238; text-align: right; padding: 2px 4px; white-space: nowrap; }
+.pa-table td { text-align: right; padding: 3px 4px; line-height: 1.2; white-space: nowrap; border-top: 1.5px dashed rgba(123, 30, 43, .35); font-weight: 600; }
+.pa-table :is(th, td):first-child { text-align: left; }
+.pa-table td:first-child { display: flex; align-items: center; gap: 7px; }
+.pa-table td div { min-width: 0; white-space: normal; line-height: 1.15; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.pa-table td b { font-weight: 700; overflow-wrap: anywhere; }
+.pa-table td span { color: #6b4238; font-size: .8rem; font-weight: 500; }
+.pa-table .won { background: #f7d08d; }
+
+@media (max-width: 400px) { .pa-map canvas { width: 140px !important; height: 140px !important; } .pa-table td b { font-size: .95rem; } }
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .pa-cloth { padding: 12px 12px 10px; }
+  .pa-hero-title { font-size: 2.6rem; }
+  .pa-hero-sub { margin: 0 0 2px; }
+  .pa-hero-row > canvas { width: 62px !important; height: 43px !important; }
+  html[data-game="pachisi"] .cross-tray { padding: 4px 7px; }
+  html[data-game="pachisi"] .cross-say { font-size: .98rem; }
+  html[data-game="pachisi"] .modal.results { width: min(680px, 100%); }
+  html[data-game="pachisi"] .modal.results .modal-head { padding: 8px 20px 0; }
+  html[data-game="pachisi"] .modal.results .modal-body { padding: 0 20px 4px; }
+  html[data-game="pachisi"] .modal.results .modal-foot { padding: 6px 20px 13px; }
+  .pa-res { display: flex; gap: 20px; align-items: center; }
+  .pa-map { margin: 0; flex: none; }
+  .pa-map canvas { width: 146px !important; height: 146px !important; }
+  .pa-table td { padding: 1px 4px; }
+  .pa-table { flex: 1; }
+}

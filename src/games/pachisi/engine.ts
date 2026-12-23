@@ -16,7 +16,8 @@ import {
 } from './board';
 import { botMove } from './bot';
 
-export const AUTO_PASS_DELAY_MS = 1050;
+/** Time to see the shells land and read that nothing can move, before the turn passes by itself. */
+export const AUTO_PASS_DELAY_MS = 2400;
 
 /** Cowrie score indexed by mouths-up count (0..6). */
 export const COWRIE_SCORES = [25, 10, 2, 3, 4, 5, 6] as const;
@@ -78,6 +79,10 @@ export interface PachisiState {
   /** Per-seat 4 piece positions: 0 = Charkoni (start), 1..7 = down mid, 8..75 = outer track, 76..83 = up mid, 84 = Home. */
   pieces: number[][];
   captures: number[];
+  /** Most squares each seat has thrown in one turn, for the results. */
+  best: number[];
+  /** Squares thrown so far this turn. */
+  thrown: number;
   turn: Seat;
   /** Number of throws still available this turn (1 at turn start; +1 on 6/10/25 or capture). */
   throwsLeft: number;
@@ -99,7 +104,7 @@ export type PachisiAction =
   | { t: 'move'; piece: number; use: number }
   | { t: 'pass' };
 
-export type PachisiView = Omit<PachisiState, 'rng' | 'turnActionAt'>;
+export type PachisiView = Omit<PachisiState, 'rng' | 'turnActionAt' | 'thrown'>;
 
 export function cowrieScore(mouthsUp: number): number {
   return COWRIE_SCORES[mouthsUp] ?? 2;
@@ -130,6 +135,8 @@ export function init(players: PlayerInfo[], st: PachisiSettings, seed: number, n
     arms,
     pieces: players.map(() => [0, 0, 0, 0]),
     captures: players.map(() => 0),
+    best: players.map(() => 0),
+    thrown: 0,
     turn: 0,
     throwsLeft: 1,
     banked: [],
@@ -219,6 +226,15 @@ export function legalPiecesForRoll(
   return out;
 }
 
+/** Pieces that give different moves with `roll`: pieces on the same square are one choice. */
+export function choicesFor(s: Pick<PachisiState, 'pieces' | 'arms' | 'settings'>, seat: Seat, roll: number): number[] {
+  const seen = new Set<number>();
+  return legalPiecesForRoll(s, seat, roll).filter((i) => {
+    const pos = s.pieces[seat]![i]!;
+    return !seen.has(pos) && !!seen.add(pos);
+  });
+}
+
 /** True if `seat` has at least one legal move using any banked throw in `banked`. */
 export function hasAnyLegalMove(
   s: Pick<PachisiState, 'pieces' | 'arms' | 'settings' | 'banked'>,
@@ -260,11 +276,14 @@ export function throwCowries(s: PachisiState, seat: Seat, now = 0): PachisiState
   const bonusThrow = isBonusRollScore(score) && s.banked.length < 23;
   const banked = [...s.banked, score];
   const throwsLeft = Math.min(24, s.throwsLeft - 1 + (bonusThrow ? 1 : 0));
+  const thrown = s.thrown + score;
 
   return {
     ...s,
     throwsLeft,
     banked,
+    thrown,
+    best: s.best.map((b, i) => (i === seat ? Math.max(b, thrown) : b)),
     lastRoll: { seat, shells, score, bonusThrow },
     throwSeq: s.throwSeq + 1,
     turnActionAt: now,
@@ -316,6 +335,7 @@ export function movePiece(
   const gotCaptureBonus = mv.captured.length > 0 && s.settings.extraOnCapture;
   let nextThrowsLeft = s.throwsLeft + (gotCaptureBonus ? 1 : 0);
   let nextTurn = seat;
+  let thrown = s.thrown;
 
   if (over) {
     nextBanked = [];
@@ -324,6 +344,7 @@ export function movePiece(
     nextBanked = [];
     nextThrowsLeft = 1;
     nextTurn = nextActiveSeat(seat, n, pieces);
+    thrown = 0;
   } else {
     nextThrowsLeft = Math.min(24, nextThrowsLeft);
   }
@@ -332,6 +353,7 @@ export function movePiece(
     ...s,
     pieces,
     captures,
+    thrown,
     turn: nextTurn,
     throwsLeft: nextThrowsLeft,
     banked: nextBanked,
@@ -364,6 +386,7 @@ export function passTurn(s: PachisiState, seat: Seat, now = 0): PachisiState | n
     turn: nextActiveSeat(seat, n, s.pieces),
     throwsLeft: 1,
     banked: [],
+    thrown: 0,
     turnActionAt: now,
   };
 }
@@ -386,6 +409,7 @@ export function view(s: PachisiState): PachisiView {
     arms: s.arms,
     pieces: s.pieces,
     captures: s.captures,
+    best: s.best,
     turn: s.turn,
     throwsLeft: s.throwsLeft,
     banked: s.banked,
@@ -410,6 +434,7 @@ export function parseView(x: unknown): PachisiView | null {
     arms,
     pieces,
     captures,
+    best,
     turn,
     throwsLeft,
     banked,
@@ -435,7 +460,7 @@ export function parseView(x: unknown): PachisiView | null {
 
   if (!Array.isArray(pieces) || pieces.length !== n) return null;
   if (!pieces.every((arr) => isIntArray(arr, 4, 0, 84))) return null;
-  if (!isIntArray(captures, n, 0, 1e6)) return null;
+  if (!isIntArray(captures, n, 0, 1e6) || !isIntArray(best, n, 0, 1e4)) return null;
   if (!isInt(turn, 0, n - 1)) return null;
   if (!isInt(throwsLeft, 0, 24)) return null;
   if (!Array.isArray(banked) || banked.length > 25 || !banked.every((v) => typeof v === 'number' && VALID_SCORES.has(v))) {
@@ -481,9 +506,7 @@ export function summary(v: PachisiView): ViewSummary {
 
   if (v.over) {
     const teamWin = n === 4 && v.settings.teams && v.winners.length === 2;
-    const text = teamWin
-      ? `${v.names[v.winners[0]!]} & ${v.names[v.winners[1]!]} win in ${v.throwSeq} throws`
-      : `${v.names[v.winners[0]!]} wins in ${v.throwSeq} throws`;
+    const text = `Home in ${v.throwSeq} throws`;
     return {
       toAct: [],
       scores,
@@ -498,7 +521,7 @@ export function summary(v: PachisiView): ViewSummary {
   let status: string;
   if (v.throwsLeft > 0) {
     if (v.lastMove?.extraThrow && v.lastMove.seat === v.turn) {
-      status = `${who} captured! · throw again`;
+      status = `${who} throws again`;
     } else if (v.lastRoll?.seat === v.turn && v.lastRoll.bonusThrow) {
       status = `${who} threw ${v.lastRoll.score} · throw again!`;
     } else {
@@ -507,7 +530,7 @@ export function summary(v: PachisiView): ViewSummary {
   } else if (hasAnyLegalMove(v, v.turn)) {
     status = `${who} to move (${v.banked.join(', ')})`;
   } else {
-    status = `${who} threw ${v.banked.join(', ')} · no legal moves`;
+    status = `${who} threw ${v.banked.join(', ')} · no move`;
   }
 
   return { toAct: [v.turn], scores, status, outcome: null };
@@ -530,5 +553,6 @@ export const engine: GameEngine<PachisiState, PachisiAction, PachisiView, Pachis
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 650,
+  // Long enough to see the shells land or a piece walk before the next bot acts.
+  botDelayMs: 1300,
 };

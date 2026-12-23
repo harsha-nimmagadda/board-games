@@ -12,6 +12,7 @@ import {
 } from '../src/games/pachisi/board';
 import {
   AUTO_PASS_DELAY_MS,
+  choicesFor,
   computeMove,
   cowrieScore,
   DEFAULT_SETTINGS,
@@ -299,6 +300,28 @@ describe('pachisi cowrie throws & rules', () => {
     expect(sTeamWin.winners).toEqual([0, 2]);
     const sum = game.engine.summary(game.engine.view(sTeamWin, null));
     expect(sum.outcome!.winners).toEqual([0, 2]);
+  });
+
+  it('keeps the best turn of each player, over several throws, and starts again each turn', () => {
+    let s = stateWith({ rng: seedForScore(10) });
+    s = throwCowries(s, 0, 0)!;
+    s = throwCowries({ ...s, rng: seedForScore(4) }, 0, 0)!;
+    expect(s.best).toEqual([14, 0]);
+    s = movePiece(s, 0, 0, 0)!;
+    s = movePiece(s, 0, 0, 0)!;
+    expect(s.turn).toBe(1);
+    s = throwCowries({ ...s, rng: seedForScore(3) }, 1, 0)!;
+    expect(s.best).toEqual([14, 3]);
+    expect(passTurn(s, 1, 0)!.thrown).toBe(0);
+    const v = JSON.parse(JSON.stringify(game.engine.view(s, null)));
+    expect(game.engine.parseView({ ...v, best: [1] })).toBeNull();
+    expect(game.engine.parseView({ ...v, best: undefined })).toBeNull();
+  });
+
+  it('counts pieces on the same square as one choice', () => {
+    const s = stateWith({ pieces: [[0, 0, 12, 12], [0, 0, 0, 0]] });
+    expect(choicesFor(s, 0, 10)).toEqual([0, 2]);
+    expect(choicesFor(s, 0, 4)).toEqual([2]);
   });
 
   it('requires full circuit and exact throw to reach home (84)', () => {

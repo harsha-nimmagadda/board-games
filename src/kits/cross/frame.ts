@@ -45,6 +45,14 @@ export interface Choice {
   onClick: () => void;
 }
 
+/** One of several throws waiting to be used. */
+export interface Chip {
+  text: string;
+  on: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}
+
 export class CrossFrame {
   readonly el: HTMLElement;
   readonly board = h('div', { class: 'cross-board' });
@@ -53,17 +61,29 @@ export class CrossFrame {
   readonly face = h('canvas');
   readonly throwBtn = h('button', { class: 'cross-throw', attrs: { type: 'button' } }, this.face);
   private say = h('p', { class: 'cross-say', attrs: { 'aria-live': 'polite' } });
+  private chips = h('div', { class: 'cross-bank' });
   private choices = h('div', { class: 'cross-choices' });
 
   constructor(mount: HTMLElement, corners: readonly Corner[], onThrow: () => void) {
     this.cards = corners.map((c) => new SeatCard(c));
     this.throwBtn.addEventListener('click', onThrow);
-    this.el = h('div', { class: 'cross' }, ...this.cards.map((c) => c.el), this.board, h('div', { class: 'cross-tray' }, this.throwBtn, h('div', { class: 'cross-talk' }, this.say, this.choices)));
+    this.el = h('div', { class: 'cross' }, ...this.cards.map((c) => c.el), this.board, h('div', { class: 'cross-tray' }, this.throwBtn, h('div', { class: 'cross-talk' }, h('div', { class: 'cross-line' }, this.say, this.chips), this.choices)));
     mount.append(this.el);
   }
 
   tell(text: string): void {
     if (this.say.textContent !== text) this.say.textContent = text;
+  }
+
+  /** Throws in hand, for games where one turn can hold several. */
+  bank(list: readonly Chip[]): void {
+    this.chips.replaceChildren(
+      ...list.map((c) => {
+        const b = h('button', { class: c.on ? 'cross-chip on' : 'cross-chip', text: c.text, attrs: { type: 'button', 'aria-pressed': String(c.on), 'aria-label': `Use ${c.text}` }, on: { click: c.onClick } });
+        b.disabled = c.disabled;
+        return b;
+      }),
+    );
   }
 
   offer(list: readonly Choice[]): void {

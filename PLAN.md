@@ -101,13 +101,14 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers and Ludo done. Next: Pachisi (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo and Pachisi done. Next: Reversi (ask first), then the order in the direction page.
 
 | Game | State | Kit |
 |---|---|---|
 | Chess | polished: "The 1962 congress" | `src/kits/duel` |
 | Checkers | polished: "The soda counter" | `src/kits/duel` |
 | Ludo | polished: "Tin toy parade" | `src/kits/cross` |
+| Pachisi | polished: "The stitched cloth" | `src/kits/cross` |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -121,10 +122,13 @@ Directions, families and order: `docs/art-direction.html`.
   frame (cards, move sheet, bar) and `SquarePicker` (tap and drag). It has no colours: each game's theme supplies them.
 - Checkers: the view carries `log` (moves in draughts notation) for the move list and the results. The board stays put in pass & play;
   only a single local player on Blue sees it turned. Cloth red is lighter than the red caps on purpose, and each side has its own print.
-- Cross kit (Ludo, next Pachisi): `CrossFrame` (seat cards at the board's corners, tray with throw, news and choices), `share`/`piles`
+- Cross kit (Ludo, Pachisi): `CrossFrame` (seat cards at the board's corners, tray with throw, news and choices), `share`/`piles`
   (several pieces on a square), `nearest` (touch), `Stage` (plays rolls and walks one after another; feeds `settleMs`).
 - Ludo: each colour is also an animal. Toys on the same square count as one choice (`choices` in `engine.ts`), so auto-move covers
   "a 6 with everyone in the yard". Its bots stay on the page: they only score up to four moves.
+- Pachisi: each colour is also a sign (lotus, leaf, sun, moon). Waiting pieces rest on patches in the empty corners, not in the tiny centre.
+  `CrossFrame.bank` shows the throws in hand; a throw with no move stays 2.4 s (`AUTO_PASS_DELAY_MS`) and has a Pass button. `best` in the
+  view is the most squares thrown in one turn. Its bots stay on the page too.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;

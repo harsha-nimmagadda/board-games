@@ -24,6 +24,11 @@
 .cross-throw canvas { display: block; }
 .cross-talk { flex: 1; min-width: 0; }
 .cross-say { margin: 0; font-weight: 700; line-height: 1.25; }
+.cross-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.cross-bank { display: flex; gap: 5px; }
+.cross-bank:empty { display: none; }
+.cross-chip { min-width: 38px; min-height: 34px; padding: 0 7px; font: inherit; font-weight: 700; cursor: pointer; }
+.cross-chip:disabled { cursor: default; opacity: .5; }
 .cross-choices { display: flex; gap: 6px; margin-top: 6px; }
 .cross-choices:empty { display: none; }
 .cross-choices .btn { min-height: 40px; min-width: 0; flex: 0 1 96px; padding: 2px 4px; white-space: pre-line; text-align: center; line-height: 1.15; font-size: .88rem; }

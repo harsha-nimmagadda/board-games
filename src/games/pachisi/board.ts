@@ -1,70 +1,15 @@
 /**
  * Pachisi 19×19 cross-shaped cloth board geometry, 68-square anticlockwise outer track,
- * 12 castle (safe) squares, middle columns, and rich maroon-and-gold cloth theme.
+ * 12 castle (safe) squares, middle columns and the resting places off the track.
+ * Arms: 0 = red (bottom), 1 = green (right), 2 = orange (top), 3 = blue (left).
  * Pure, deterministic, no DOM.
  */
-import { PIECE_COLORS, UI_FONT, cellCenter, cellRect, type PieceShade, type Pt, type SquareGrid, type Theme } from '../../board';
+import { cellCenter, cellRect, type Pt, type SquareGrid } from '../../board';
 
 export interface PachisiCell {
   col: number;
   row: number;
 }
-
-/** Anticlockwise arm colours: 0 = Red (bottom), 1 = Green (right), 2 = Yellow (top), 3 = Blue (left). */
-export const PACHISI_COLORS: readonly PieceShade[] = [
-  PIECE_COLORS.red,
-  PIECE_COLORS.green,
-  PIECE_COLORS.yellow,
-  PIECE_COLORS.blue,
-];
-
-/** Deep maroon cloth tabletop with subtle woven crosshatch & gold corner accents baked into the static layer. */
-export const PACHISI_THEME: Theme = {
-  name: 'pachisi-cloth',
-  ink: '#fdf3dc',
-  dimInk: '#d9c198',
-  accent: '#eab308',
-  plateBg: 'rgba(34, 8, 13, 0.90)',
-  plateBorder: 'rgba(234, 179, 8, 0.52)',
-  plateInk: '#fdf3dc',
-  plateSub: '#facc15',
-  font: UI_FONT,
-  barBg: 'linear-gradient(rgba(36,7,12,0), rgba(26,5,9,0.94) 32%)',
-  bg(ctx, w, h) {
-    const g = ctx.createRadialGradient(w * 0.5, h * 0.45, Math.min(w, h) * 0.08, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
-    g.addColorStop(0, '#5e1320');
-    g.addColorStop(0.55, '#400b14');
-    g.addColorStop(1, '#23050a');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle woven cloth texture baked once per resize.
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 226, 170, 0.032)';
-    ctx.lineWidth = 1;
-    const step = 14;
-    ctx.beginPath();
-    for (let x = 0; x < w; x += step) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-    }
-    for (let y = 0; y < h; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-    }
-    ctx.stroke();
-
-    // Faint diagonal twill sheen.
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
-    ctx.beginPath();
-    for (let d = -h; d < w + h; d += step * 2) {
-      ctx.moveTo(d, 0);
-      ctx.lineTo(d + h, h);
-    }
-    ctx.stroke();
-    ctx.restore();
-  },
-};
 
 /** Seat-to-arm assignment: 2 players sit opposite (0 & 2); 3 sit at 0,1,2; 4 sit anticlockwise 0,1,2,3. */
 export function seatArms(nPlayers: number): number[] {
@@ -253,26 +198,32 @@ export function boardCellRect(grid: SquareGrid, cell: PachisiCell) {
   return cellRect(grid, cell.col, cell.row);
 }
 
-/** Pixel spot inside the 3×3 Charkoni for start (`pos=0`) or finished (`pos=84`) pieces of `arm`. */
-export function charkoniSlotPoint(grid: SquareGrid, arm: number, kind: 'start' | 'home'): Pt {
-  const cx = grid.x + 9.5 * grid.cell;
-  const cy = grid.y + 9.5 * grid.cell;
-  const c = grid.cell;
-  // Unit vectors toward each arm: Bottom (0,1), Right (1,0), Top (0,-1), Left (-1,0)
-  const dirs: readonly [number, number][] = [
-    [0, 1],
-    [1, 0],
-    [0, -1],
-    [-1, 0],
-  ];
-  const [dx, dy] = dirs[arm]!;
-  // Perpendicular vector
-  const px = -dy;
-  const py = dx;
-  if (kind === 'start') {
-    return { x: cx + dx * c * 0.96 - px * c * 0.34, y: cy + dy * c * 0.96 - py * c * 0.34 };
-  }
-  return { x: cx + dx * c * 0.62 + px * c * 0.32, y: cy + dy * c * 0.62 + py * c * 0.32 };
+/** Unit vector from the centre towards each arm: bottom, right, top, left. */
+export const ARM_DIR: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [1, 0],
+  [0, -1],
+  [-1, 0],
+];
+
+/** Empty corner of the board where each arm's waiting pieces rest, as its centre in cells from the top left. */
+export const PATCH: readonly (readonly [number, number])[] = [
+  [3.6, 15.4],
+  [15.4, 15.4],
+  [15.4, 3.6],
+  [3.6, 3.6],
+];
+
+/** Where waiting piece `i` of `arm` rests. */
+export function patchPoint(grid: SquareGrid, arm: number, i: number): Pt {
+  const [px, py] = PATCH[arm]!;
+  return { x: grid.x + (px + (i % 2 ? 1.2 : -1.2)) * grid.cell, y: grid.y + (py + (i < 2 ? -1.2 : 1.2)) * grid.cell };
+}
+
+/** Where pieces of `arm` that are home stand, inside the centre. */
+export function homePoint(grid: SquareGrid, arm: number): Pt {
+  const [dx, dy] = ARM_DIR[arm]!;
+  return { x: grid.x + (9.5 + dx * 0.92) * grid.cell, y: grid.y + (9.5 + dy * 0.92) * grid.cell };
 }
 
 /** True if `(col, row)` is part of the cross-shaped board (arms or central 3×3 Charkoni). */
