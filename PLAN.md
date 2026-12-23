@@ -101,11 +101,12 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess done. Next: Checkers (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess and Checkers done. Next: Ludo (ask first), then the order in the direction page.
 
 | Game | State | Kit |
 |---|---|---|
 | Chess | polished: "The 1962 congress" | `src/kits/duel` |
+| Checkers | polished: "The soda counter" | `src/kits/duel` |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -117,6 +118,8 @@ Directions, families and order: `docs/art-direction.html`.
 - `GameUI.settleMs()`: ms left of the last move's animation; the status, banner and results wait for it.
 - Games import only their own folder, `src/board`, `src/ui`, `src/shell` and, for families, a kit in `src/kits/`. The duel kit has the page
   frame (cards, move sheet, bar) and `SquarePicker` (tap and drag). It has no colours: each game's theme supplies them.
+- Checkers: the view carries `log` (moves in draughts notation) for the move list and the results. The board stays put in pass & play;
+  only a single local player on Blue sees it turned. Cloth red is lighter than the red caps on purpose, and each side has its own print.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;
@@ -145,7 +148,7 @@ Found here:
 ### Findings per game
 
 Listed under "To fix along the way" in the direction page. Rule bugs: Checkers' no-progress draw counts single plies (40 = 20 each) and
-quiet moves by men do not reset it; Tycoon's sealed bids have no hand-over screen in pass & play. Tycoon's board shape and prices match
+quiet moves by men do not reset it (fixed: 40 by each side, and any move by a man resets); Tycoon's sealed bids have no hand-over screen in pass & play. Tycoon's board shape and prices match
 the commercial game and need a redesign.
 
 ### What was checked (2026-12-24)

@@ -1,717 +1,412 @@
 /**
- * Checkers / Draughts UI:
- * - Classic diner-style red-and-black framed board with cream & warm brown squares on WOOD table.
- * - Board frame & squares baked into static layer; pieces drawn with drawDisc (red & black-ish with rims, crown mark for kings).
- * - Tap piece -> legal targets highlighted; multi-jumps support hop-by-hop OR unambiguous final-square tap.
- * - Forced capture: only pieces that must capture are selectable, with visual ring & hint pill.
- * - Hop-by-hop Motion.path animation with captured pieces fading out as they are jumped.
- * - Responsive from 360px portrait phones to wide desktops; captured counts shown on player plates.
+ * Checkers at the soda counter. The canvas draws the cloth and the caps; names, won caps, the move list and the
+ * buttons are DOM (duel kit). A multi-jump is one move: tap any landing on the way, or the last square.
  */
-import {
-  BoardTable,
-  cellCenter,
-  cellRect,
-  drawDisc,
-  drawHighlight,
-  drawSeatPlate,
-  drawText,
-  fitSquareGrid,
-  hitGrid,
-  Motion,
-  pill,
-  roundRect,
-  WOOD,
-  type PathPoint,
-  type Pt,
-  type SquareGrid,
-} from '../../board';
-import type { GameUI, Seat, UICtx } from '../types';
-import {
-  generateLegalMoves,
-  initialPieceCount,
-  isKing,
-  pieceOwner,
-} from './rules';
-import type {
-  CheckersAction,
-  CheckersLastMove,
-  CheckersMove,
-  CheckersSettings,
-  CheckersView,
-} from './types';
+import { BoardTable, Motion, PAPER, cellCenter, cellRect, fitSquareGrid, hitGrid, reducedMotion, type PathPoint, type SquareGrid } from '../../board';
+import { DuelFrame, fitCanvas, type DuelCard } from '../../kits/duel/frame';
+import { SquarePicker } from '../../kits/duel/picker';
+import { h } from '../../ui/dom';
+import type { GameUI, UICtx } from '../types';
+import { C, SIDE, drawCap, paintCloth } from './art';
+import { countPieces, generateLegalMoves, initialPieceCount, pieceOwner } from './rules';
+import { playCheckers } from './sounds';
+import type { CheckersAction, CheckersMove, CheckersSettings, CheckersView } from './types';
 
-export const RED_DISC_FILL = '#d62828';
-export const RED_DISC_RIM = '#7f1d1d';
-export const BLACK_DISC_FILL = '#222227';
-export const BLACK_DISC_RIM = '#c2c4d0';
-export const RED_SEAT_COLOR = '#dc2626';
-export const BLACK_SEAT_COLOR = '#3f3f46';
+export const SEAT_COLORS = ['#9c1914', '#17375e'] as const;
+const SLIDE_MS = 190;
+const HOP_MS = 230;
+const TURN_MS = 280;
+const PULSE_MS = 1400;
 
-const LIGHT_SQ = '#f3e6cb';
-const DARK_SQ = '#7d503b';
-const FRAME_OUTER = '#181414';
-const FRAME_STRIPE = '#b91c1c';
-const FRAME_GOLD = '#e8b64c';
+const starts = (full: readonly number[], pre: readonly number[]) => pre.length <= full.length && pre.every((s, i) => full[i] === s);
 
-interface Layout {
-  landscape: boolean;
-  grid: SquareGrid;
-  framePad: number;
-  topPlate: Pt;
-  bottomPlate: Pt;
-  plateScale: number;
-  hintPos: Pt;
-  infoPos: Pt | null;
-}
-
-function sqToCell(sq: number, size: 8 | 10, flipped: boolean): { col: number; row: number } {
-  const r = Math.floor(sq / size);
-  const c = sq % size;
-  return flipped ? { col: size - 1 - c, row: size - 1 - r } : { col: c, row: r };
-}
-
-function cellToSq(col: number, row: number, size: 8 | 10, flipped: boolean): number {
-  const c = flipped ? size - 1 - col : col;
-  const r = flipped ? size - 1 - row : row;
-  return r * size + c;
-}
-
-function sqCenter(grid: SquareGrid, sq: number, size: 8 | 10, flipped: boolean): Pt {
-  const { col, row } = sqToCell(sq, size, flipped);
-  return cellCenter(grid, col, row);
-}
-
-function computeLayout(w: number, h: number, n: 8 | 10): Layout {
-  const landscape = w >= h * 1.06;
-  if (landscape) {
-    const panelW = Math.max(180, Math.min(255, Math.round(w * 0.27)));
-    const grid = fitSquareGrid(w, h, n, { right: panelW }, 18);
-    const framePad = Math.max(10, Math.min(18, Math.round(grid.cell * 0.24)));
-    const panelX = grid.x + grid.size + framePad + (w - (grid.x + grid.size + framePad)) / 2;
-    const plateScale = Math.max(0.76, Math.min(1.02, (w - (grid.x + grid.size + framePad) - 12) / 185));
-    const topY = Math.max(36, grid.y + 22);
-    const botY = Math.min(h - 36, grid.y + grid.size - 22);
-    const midY = (topY + botY) / 2;
-    return {
-      landscape,
-      grid,
-      framePad,
-      topPlate: { x: panelX, y: topY },
-      bottomPlate: { x: panelX, y: botY },
-      plateScale,
-      hintPos: { x: panelX, y: midY + 22 },
-      infoPos: { x: panelX, y: midY - 14 },
-    };
-  }
-
-  // Portrait: top plate above board, bottom plate below board
-  const tight = h < w + 120;
-  const topMargin = tight ? 48 : 58;
-  const bottomMargin = tight ? 48 : 62;
-  const grid = fitSquareGrid(w, h, n, { top: topMargin, bottom: bottomMargin }, 12);
-  const framePad = Math.max(8, Math.min(14, Math.round(grid.cell * 0.2)));
-  const plateScale = Math.max(0.75, Math.min(1, (w - 24) / 240));
-  const topY = Math.max(24, (grid.y - framePad) / 2);
-  const botBoardEdge = grid.y + grid.size + framePad;
-  const botY = Math.min(h - 24, botBoardEdge + (h - botBoardEdge) / 2);
-  return {
-    landscape,
-    grid,
-    framePad,
-    topPlate: { x: w / 2, y: topY },
-    bottomPlate: { x: w / 2, y: botY },
-    plateScale,
-    hintPos: { x: w / 2, y: grid.y + grid.size / 2 },
-    infoPos: null,
-  };
-}
-
-function drawStaticBoard(g: CanvasRenderingContext2D, w: number, h: number, size: 8 | 10): void {
-  const { grid, framePad } = computeLayout(w, h, size);
-  const fx = grid.x - framePad;
-  const fy = grid.y - framePad;
-  const fs = grid.size + framePad * 2;
-
-  g.save();
-  // Frame drop shadow
-  roundRect(g, fx + 3, fy + 5, fs, fs, 12);
-  g.fillStyle = 'rgba(0, 0, 0, 0.42)';
-  g.fill();
-
-  // Outer black diner frame
-  roundRect(g, fx, fy, fs, fs, 12);
-  g.fillStyle = FRAME_OUTER;
-  g.fill();
-
-  // Classic diner red inlay stripe inside the frame
-  const stripeInset = Math.max(3, Math.round(framePad * 0.34));
-  roundRect(g, fx + stripeInset, fy + stripeInset, fs - stripeInset * 2, fs - stripeInset * 2, 8);
-  g.lineWidth = Math.max(2, Math.round(framePad * 0.24));
-  g.strokeStyle = FRAME_STRIPE;
-  g.stroke();
-
-  // Thin gold hairline around playing surface
-  roundRect(g, grid.x - 1.5, grid.y - 1.5, grid.size + 3, grid.size + 3, 3);
-  g.lineWidth = 1.5;
-  g.strokeStyle = FRAME_GOLD;
-  g.stroke();
-
-  // Clip board squares
-  roundRect(g, grid.x, grid.y, grid.size, grid.size, 2);
-  g.save();
-  g.clip();
-
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const rect = cellRect(grid, c, r);
-      const dark = ((r + c) & 1) === 1;
-      g.fillStyle = dark ? DARK_SQ : LIGHT_SQ;
-      g.fillRect(rect.x, rect.y, rect.w + 0.5, rect.h + 0.5);
-    }
-  }
-
-  g.restore();
-  g.restore();
-}
-
-function drawCheckerDisc(
-  g: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-  piece: number,
-  opts: { selected?: boolean; dim?: boolean; kingOverride?: boolean } = {},
-): void {
-  const owner = pieceOwner(piece);
-  if (owner === null) return;
-  const fill = owner === 0 ? RED_DISC_FILL : BLACK_DISC_FILL;
-  const rim = owner === 0 ? RED_DISC_RIM : BLACK_DISC_RIM;
-  const king = opts.kingOverride !== undefined ? opts.kingOverride : isKing(piece);
-  drawDisc(g, cx, cy, r, fill, rim, {
-    selected: opts.selected,
-    king,
-    dim: opts.dim,
-    rings: true,
-  });
-  if (owner === 1) {
-    // Crisp specular bevel highlight so black pieces stay distinct from dark squares
-    g.save();
-    g.beginPath();
-    g.arc(cx, cy, r * 0.88, -Math.PI * 0.88, -Math.PI * 0.14);
-    g.lineWidth = Math.max(1.2, r * 0.11);
-    g.lineCap = 'round';
-    g.strokeStyle = opts.dim ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.34)';
-    g.stroke();
-    g.restore();
-  }
-}
-
-function pathStartsWith(full: readonly number[], prefix: readonly number[]): boolean {
-  if (prefix.length > full.length) return false;
-  for (let i = 0; i < prefix.length; i++) {
-    if (full[i] !== prefix[i]) return false;
-  }
-  return true;
-}
-
-function pathEqual(a: readonly number[], b: readonly number[]): boolean {
-  return a.length === b.length && pathStartsWith(a, b);
-}
-
-interface CaptureFade {
-  sq: number;
-  piece: number;
-  step: number;
-}
-
-interface ActiveAnim {
+interface Move {
   key: string;
   start: number;
-  stepDur: number;
-  hopCount: number;
-  lastStepSound: number;
-  promoted: boolean;
-  promoPlayed: boolean;
-  caps: CaptureFade[];
+  hops: number;
+  step: number;
+  heard: number;
+  gone: { sq: number; piece: number; at: number }[];
+  crown: { sq: number; at: number; heard: boolean } | null;
+  end: number;
 }
 
 export function createUI(ctx: UICtx<CheckersAction, CheckersSettings>): GameUI<CheckersView> {
   let view: CheckersView | null = null;
   let canAct = false;
-  let flipped = false;
-  let userFlipped = false;
-  let lastViewer: Seat | null = null;
-  let lastMoves = -1;
-  let lastSize: 8 | 10 = 8;
-  let prevBoard: number[] | null = null;
+  const autoFlip = ctx.localSeats.length === 1 && ctx.localSeats[0] === 1;
+  let flipped = autoFlip;
+  let grid: SquareGrid | null = null;
+  let legal: CheckersMove[] = [];
+  let path: number[] = []; // squares of a multi-jump tapped so far, origin first
+  let shownHops = 0; // hops of the move being sent that the player has already made by hand
+  let anim: Move | null = null;
+  let settleAt = 0;
+  let pulseFrom = 0;
+  let refused = false;
+  let refuseTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let pendingPath: number[] = [];
-  let hintText: string | null = null;
-  let hintUntil = 0;
-
-  let pendingAnim: { move: CheckersLastMove; oldBoard: number[] } | null = null;
-  let activeAnim: ActiveAnim | null = null;
-  let lastLayout: Layout | null = null;
-
-  const motion = new Motion(220);
-
-  const getLegal = (v: CheckersView): CheckersMove[] => {
-    if (v.over) return [];
-    return generateLegalMoves(v.board, v.turn, v.size, v.settings);
+  const motion = new Motion(HOP_MS);
+  const frame = new DuelFrame(ctx.mount);
+  const layout = (w: number, hgt: number) => fitSquareGrid(w, hgt, view?.size ?? 8, {}, w < 480 ? 7 : 14);
+  const cellOf = (sq: number) => {
+    const n = view?.size ?? 8;
+    const s = flipped ? n * n - 1 - sq : sq;
+    return { col: s % n, row: Math.floor(s / n) };
   };
+  const mid = (gr: SquareGrid, sq: number) => cellCenter(gr, cellOf(sq).col, cellOf(sq).row);
 
-  const computeSelectionContext = (v: CheckersView) => {
-    const legal = canAct && !v.over ? getLegal(v) : [];
-    const forced = v.settings.variant === 'international' || v.settings.forcedCapture;
-    const hasCapture = legal.some((m) => m.captured.length > 0);
-    const hasForcedCapture = forced && hasCapture;
-    const selectable = new Set<number>();
-    for (const m of legal) selectable.add(m.path[0]!);
-
-    const matching = pendingPath.length > 0 ? legal.filter((m) => pathStartsWith(m.path, pendingPath)) : [];
-    const nextHops = new Set<number>();
-    for (const m of matching) {
-      if (m.path.length > pendingPath.length) {
-        nextHops.add(m.path[pendingPath.length]!);
-      }
-    }
-
-    // Unambiguous final squares for multi-jumps (beyond 1 hop from pendingPath)
-    const endCounts = new Map<number, CheckersMove[]>();
-    for (const m of matching) {
-      if (m.path.length > pendingPath.length + 1) {
-        const endSq = m.path[m.path.length - 1]!;
-        const list = endCounts.get(endSq) ?? [];
-        list.push(m);
-        endCounts.set(endSq, list);
-      }
-    }
-    const directFinals = new Map<number, CheckersMove>();
-    for (const [endSq, list] of endCounts) {
-      if (list.length === 1 && !nextHops.has(endSq)) {
-        directFinals.set(endSq, list[0]!);
-      }
-    }
-
-    const previewCaptured = new Set<number>();
-    if (pendingPath.length > 1 && matching.length > 0) {
-      const refMove = matching[0]!;
-      for (let i = 0; i < pendingPath.length - 1 && i < refMove.captured.length; i++) {
-        previewCaptured.add(refMove.captured[i]!);
-      }
-    }
-
-    return { legal, hasForcedCapture, selectable, matching, nextHops, directFinals, previewCaptured };
+  /** What is picked up: just its square, or the jumps made so far. */
+  const chain = (): number[] => {
+    const s = picker.selected ?? picker.dragging;
+    if (s === null) return [];
+    return path.length > 1 && path[path.length - 1] === s ? path : [s];
   };
+  /** Squares the picked-up cap may go to: the next landing, or a later one that only one jump reaches. */
+  const targets = (pre: readonly number[]): Map<number, CheckersMove[]> => {
+    const out = new Map<number, CheckersMove[]>();
+    const fit = pre.length ? legal.filter((m) => starts(m.path, pre) && m.path.length > pre.length) : [];
+    for (const m of fit) out.set(m.path[pre.length]!, [...(out.get(m.path[pre.length]!) ?? []), m]);
+    const ends = new Map<number, CheckersMove[]>();
+    for (const m of fit) if (m.path.length > pre.length + 1) ends.set(m.path[m.path.length - 1]!, [...(ends.get(m.path[m.path.length - 1]!) ?? []), m]);
+    for (const [sq, ms] of ends) if (ms.length === 1 && !out.has(sq)) out.set(sq, ms);
+    return out;
+  };
+  const mustJump = () => canAct && legal.some((m) => m.captured.length > 0) && (view!.settings.variant === 'international' || view!.settings.forcedCapture);
 
-  const draw = (g: CanvasRenderingContext2D, w: number, h: number, now: number) => {
+  const draw = (g: CanvasRenderingContext2D, w: number, hgt: number, now: number) => {
     const v = view;
     if (!v) return;
-    const lay = computeLayout(w, h, v.size);
-    lastLayout = lay;
-    const { grid } = lay;
-    const discR = grid.cell * 0.38;
-
-    // Kick off queued hop-by-hop animation
-    if (pendingAnim) {
-      const { move, oldBoard } = pendingAnim;
-      pendingAnim = null;
-      const path = move.path;
-      if (path.length >= 2) {
-        const stepDur = move.captured.length > 0 ? 185 : 165;
-        const hopH = move.captured.length > 0 ? Math.max(7, grid.cell * 0.28) : Math.max(3, grid.cell * 0.1);
-        const pts: PathPoint[] = [sqCenter(grid, path[0]!, v.size, flipped)];
-        for (let i = 1; i < path.length; i++) {
-          pts.push({ ...sqCenter(grid, path[i]!, v.size, flipped), dur: stepDur, hop: hopH });
-        }
-        const toSq = path[path.length - 1]!;
-        const key = `piece:${toSq}`;
-        motion.path(key, pts, stepDur, { now });
-        activeAnim = {
-          key,
-          start: now,
-          stepDur,
-          hopCount: path.length - 1,
-          lastStepSound: 0,
-          promoted: move.promoted,
-          promoPlayed: false,
-          caps: move.captured.map((csq, idx) => ({
-            sq: csq,
-            piece: oldBoard[csq] ?? (v.turn === 0 ? 1 : -1),
-            step: idx + 1,
-          })),
-        };
-      }
+    const gr = layout(w, hgt);
+    if (!grid || grid.x !== gr.x || grid.y !== gr.y || grid.size !== gr.size) {
+      motion.clear(); // the board changed size: caps belong on their squares at once
+      anim = null;
     }
-
-    // Sync hop/capture/crown sounds with active path animation
-    if (activeAnim) {
-      const step = motion.pathStep(activeAnim.key, now);
-      if (step > activeAnim.lastStepSound && step <= activeAnim.hopCount) {
-        activeAnim.lastStepSound = step;
-        ctx.sound(activeAnim.caps.length > 0 ? 'capture' : 'hop');
-      }
-      if (!motion.pathBusy(activeAnim.key, now)) {
-        if (activeAnim.promoted && !activeAnim.promoPlayed) {
-          activeAnim.promoPlayed = true;
-          ctx.sound('claim');
-        }
-        const fadeEnd = activeAnim.start + activeAnim.hopCount * activeAnim.stepDur + 260;
-        if (now >= fadeEnd) {
-          activeAnim = null;
-        }
-      }
-    }
-
-    // Last move highlights
-    if (v.lastMove && v.lastMove.path.length >= 2) {
-      const fromSq = v.lastMove.path[0]!;
-      const toSq = v.lastMove.path[v.lastMove.path.length - 1]!;
-      for (const sq of [fromSq, toSq]) {
-        const c = sqToCell(sq, v.size, flipped);
-        const r = cellRect(grid, c.col, c.row);
-        drawHighlight(g, r.x, r.y, r.w, r.h, 'last');
-      }
-    }
-
-    const sel = computeSelectionContext(v);
-
-    // Forced capture rings on selectable pieces before a piece is selected
-    if (canAct && !v.over && sel.hasForcedCapture && pendingPath.length === 0) {
-      for (const sq of sel.selectable) {
-        const c = sqToCell(sq, v.size, flipped);
-        const r = cellRect(grid, c.col, c.row);
-        g.save();
-        roundRect(g, r.x + 2, r.y + 2, r.w - 4, r.h - 4, r.w * 0.14);
-        g.lineWidth = Math.max(2, grid.cell * 0.06);
-        g.strokeStyle = 'rgba(245, 158, 11, 0.85)';
-        g.stroke();
-        g.restore();
-      }
-    }
-
-    // Selected square & legal landing squares
-    if (pendingPath.length > 0) {
-      const originSq = pendingPath[0]!;
-      const oc = sqToCell(originSq, v.size, flipped);
-      const oRect = cellRect(grid, oc.col, oc.row);
-      drawHighlight(g, oRect.x, oRect.y, oRect.w, oRect.h, 'select');
-
-      if (pendingPath.length > 1) {
-        // Draw hop trail for mid-multi-jump preview
-        g.save();
-        g.beginPath();
-        for (let i = 0; i < pendingPath.length; i++) {
-          const pt = sqCenter(grid, pendingPath[i]!, v.size, flipped);
-          if (i === 0) g.moveTo(pt.x, pt.y);
-          else g.lineTo(pt.x, pt.y);
-        }
-        g.strokeStyle = 'rgba(251, 191, 36, 0.85)';
-        g.lineWidth = Math.max(2.5, grid.cell * 0.08);
-        g.setLineDash([5, 5]);
-        g.stroke();
-        g.restore();
-      }
-
-      for (const sq of sel.nextHops) {
-        const c = sqToCell(sq, v.size, flipped);
-        const r = cellRect(grid, c.col, c.row);
-        drawHighlight(g, r.x, r.y, r.w, r.h, 'target');
-      }
-
-      for (const sq of sel.directFinals.keys()) {
-        const c = sqToCell(sq, v.size, flipped);
-        const r = cellRect(grid, c.col, c.row);
-        drawHighlight(g, r.x, r.y, r.w, r.h, 'target');
-      }
-    }
-
-    // Fading captured pieces during hop-by-hop animation
-    let maxAnimWait = 0;
-    if (activeAnim) {
-      for (const cap of activeAnim.caps) {
-        const fadeStart = activeAnim.start + (cap.step - 0.5) * activeAnim.stepDur;
-        const fadeDur = 240;
-        const pt = sqCenter(grid, cap.sq, v.size, flipped);
-        if (now < fadeStart) {
-          drawCheckerDisc(g, pt.x, pt.y, discR, cap.piece);
-        } else if (now < fadeStart + fadeDur) {
-          const t = (now - fadeStart) / fadeDur;
-          g.save();
-          g.globalAlpha = Math.max(0, 1 - t);
-          drawCheckerDisc(g, pt.x, pt.y, discR * (1 - 0.22 * t), cap.piece);
-          g.restore();
-        }
-        maxAnimWait = Math.max(maxAnimWait, fadeStart + fadeDur - now);
-      }
-    }
-
-    // Draw all pieces on board
-    const originSq = pendingPath.length > 0 ? pendingPath[0]! : -1;
-    const previewSq = pendingPath.length > 1 ? pendingPath[pendingPath.length - 1]! : -1;
-
-    for (let sq = 0; sq < v.board.length; sq++) {
-      const p = v.board[sq]!;
-      if (p === 0) continue;
-      // If user is mid-multi-jump preview, hide the piece at originSq and draw it at previewSq later
-      if (previewSq >= 0 && sq === originSq) continue;
-
-      const target = sqCenter(grid, sq, v.size, flipped);
-      const pos = motion.at(`piece:${sq}`, target, now, 0);
-
-      const isAnimatingThis = activeAnim && activeAnim.key === `piece:${sq}` && motion.pathBusy(activeAnim.key, now);
-      const kingOverride = isAnimatingThis && activeAnim?.promoted ? false : undefined;
-
-      const owner = pieceOwner(p);
-      const dim =
-        sel.previewCaptured.has(sq) ||
-        (canAct &&
-          !v.over &&
-          sel.hasForcedCapture &&
-          pendingPath.length === 0 &&
-          owner === v.turn &&
-          !sel.selectable.has(sq));
-
-      drawCheckerDisc(g, pos.x, pos.y, discR, p, {
-        selected: pendingPath.length === 1 && sq === originSq,
-        dim,
-        kingOverride,
-      });
-    }
-
-    // Draw mid-multi-jump preview piece at its intermediate square
-    if (previewSq >= 0 && originSq >= 0) {
-      const originPiece = v.board[originSq]!;
-      const pt = sqCenter(grid, previewSq, v.size, flipped);
-      drawCheckerDisc(g, pt.x, pt.y, discR, originPiece, { selected: true });
-    }
-
-    // Count remaining & captured pieces per seat
-    let s0Left = 0;
-    let s1Left = 0;
-    for (let i = 0; i < v.board.length; i++) {
-      const p = v.board[i]!;
-      if (p > 0) s0Left++;
-      else if (p < 0) s1Left++;
-    }
-    const startCount = initialPieceCount(v.size);
-    const capturedBy: [number, number] = [startCount - s1Left, startCount - s0Left];
-    const leftBy: [number, number] = [s0Left, s1Left];
-
-    // Top & bottom seat plates
-    const topSeat: 0 | 1 = flipped ? 0 : 1;
-    const botSeat: 0 | 1 = flipped ? 1 : 0;
-    const drawPlateForSeat = (seat: 0 | 1, pt: Pt) => {
-      drawSeatPlate(
-        g,
-        {
-          name: v.names[seat] ?? (seat === 0 ? 'Red' : 'Black'),
-          color: seat === 0 ? RED_SEAT_COLOR : BLACK_SEAT_COLOR,
-          sub: `Cap: ${capturedBy[seat]} · ${leftBy[seat]} left`,
-          active: !v.over && v.turn === seat,
-          bot: ctx.players[seat]?.kind === 'bot',
-          badge: v.over && v.winner === seat ? '★' : undefined,
-        },
-        pt.x,
-        pt.y,
-        lay.plateScale,
-        WOOD,
-      );
+    grid = gr;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = gr.cell * 0.94;
+    const rect = (sq: number) => cellRect(gr, cellOf(sq).col, cellOf(sq).row);
+    const ring = (sq: number, r: number, width: number, color: string, dash: number[] = []) => {
+      const c = mid(gr, sq);
+      g.beginPath();
+      g.arc(c.x, c.y, r, 0, Math.PI * 2);
+      g.lineWidth = width;
+      g.strokeStyle = color;
+      g.setLineDash(dash);
+      g.stroke();
+      g.setLineDash([]);
     };
-    drawPlateForSeat(topSeat, lay.topPlate);
-    drawPlateForSeat(botSeat, lay.bottomPlate);
 
-    // Side panel info in landscape
-    if (lay.infoPos) {
-      const variantLabel = v.settings.variant === 'international' ? 'International 10×10' : 'English 8×8';
-      drawText(g, variantLabel, lay.infoPos.x, lay.infoPos.y, {
-        size: 13,
-        color: WOOD.ink,
-        weight: 700,
-      });
-      const progLabel = `No-capture: ${v.noProgress}/${v.settings.drawAfter}`;
-      drawText(g, progLabel, lay.infoPos.x, lay.infoPos.y + 18, {
-        size: 11,
-        color: WOOD.dimInk,
-        weight: 600,
-      });
+    // Last move: gold where it landed, gold outline where it came from, a line through the landings.
+    const lm = v.lastMove;
+    if (lm) {
+      const to = rect(lm.path[lm.path.length - 1]!);
+      g.fillStyle = C.gold;
+      g.fillRect(to.x, to.y, to.w, to.h);
+      const f = rect(lm.path[0]!);
+      const lw = Math.max(3, f.w * 0.09);
+      g.strokeStyle = C.gold;
+      g.lineWidth = lw;
+      g.strokeRect(f.x + lw / 2, f.y + lw / 2, f.w - lw, f.h - lw);
+      if (lm.captured.length) {
+        g.beginPath();
+        lm.path.forEach((sq, i) => {
+          const c = mid(gr, sq);
+          if (i) g.lineTo(c.x, c.y);
+          else g.moveTo(c.x, c.y);
+        });
+        g.lineWidth = Math.max(3, gr.cell * 0.09);
+        g.lineJoin = 'round';
+        g.stroke();
+      }
     }
 
-    // Hint pill (forced capture or invalid selection)
-    const activeHint =
-      hintText && now < hintUntil
-        ? hintText
-        : canAct && !v.over && sel.hasForcedCapture
-          ? v.settings.variant === 'international'
-            ? `Must capture (${sel.legal[0]!.captured.length} max)`
-            : 'Capture required'
-          : pendingPath.length > 1
-            ? 'Tap next hop or final square'
-            : null;
+    const pre = chain();
+    const from = pre[0] ?? -1;
+    const here = pre[pre.length - 1] ?? -1;
+    const picked = pre.length ? legal.find((m) => starts(m.path, pre)) : undefined;
+    const eaten = new Set(picked?.captured.slice(0, pre.length - 1) ?? []);
 
-    if (activeHint) {
-      const hy = lay.landscape ? lay.hintPos.y : grid.y + grid.size + lay.framePad - 2;
-      const hx = lay.landscape ? lay.hintPos.x : w / 2;
-      pill(g, activeHint, hx, hy, {
-        size: 11,
-        bg: 'rgba(24, 13, 7, 0.9)',
-        fg: '#fde68a',
-        border: '#f59e0b',
-      });
+    if (anim) {
+      const step = motion.pathStep(anim.key, now);
+      if (step > anim.heard && step <= anim.hops) {
+        anim.heard = step;
+        playCheckers(anim.gone.length ? 'jump' : 'slide', anim.step + step);
+      }
+      for (const c of anim.gone) {
+        const k = (now - c.at) / 220;
+        if (k >= 1) continue;
+        const p = mid(gr, c.sq);
+        g.globalAlpha = 1 - Math.max(0, k);
+        drawCap(g, c.piece, p.x, p.y - Math.max(0, k) * gr.cell * 0.3, size, dpr);
+        g.globalAlpha = 1;
+      }
+      if (anim.crown && !anim.crown.heard && now >= anim.crown.at) {
+        anim.crown.heard = true;
+        playCheckers('crown');
+      }
     }
+
+    const force = mustJump();
+    const can = new Set(canAct ? legal.map((m) => m.path[0]!) : []);
+    let lifted: { p: number; x: number; y: number; up: number } | null = null;
+    for (let sq = 0; sq < v.board.length; sq++) {
+      let p = v.board[sq]!;
+      if (!p || (sq === from && (pre.length > 1 || picker.dragging !== null))) continue;
+      const t = mid(gr, sq);
+      const pos = motion.at(`c${sq}`, t, now, 0);
+      const stuck = force && !pre.length && pieceOwner(p) === v.turn && !can.has(sq);
+      let squeeze = 1;
+      if (anim?.crown?.sq === sq) {
+        const k = (now - anim.crown.at) / TURN_MS;
+        if (k < 0.5) p = Math.sign(p);
+        if (k > 0 && k < 1) squeeze = Math.max(0.08, Math.abs(Math.cos(k * Math.PI)));
+      }
+      if (anim && anim.key === `c${sq}` && motion.pathBusy(anim.key, now)) {
+        lifted = { p, x: pos.x, y: pos.y, up: 1.08 };
+        continue;
+      }
+      g.globalAlpha = eaten.has(sq) ? 0.35 : stuck ? 0.62 : 1;
+      drawCap(g, p, pos.x, pos.y, size, dpr, squeeze);
+      g.globalAlpha = 1;
+    }
+
+    // Caps that must jump: a dashed ring that pulses once or twice, then stays.
+    if (force && !pre.length) {
+      const age = now - pulseFrom;
+      const k = age < PULSE_MS && !reducedMotion() ? Math.abs(Math.sin((age / PULSE_MS) * Math.PI * 2)) : 0;
+      for (const sq of can) {
+        ring(sq, gr.cell * (0.45 + 0.05 * k), Math.max(4, gr.cell * 0.12), C.cream);
+        ring(sq, gr.cell * (0.45 + 0.05 * k), Math.max(2.5, gr.cell * 0.07), C.navy, [gr.cell * 0.14, gr.cell * 0.09]);
+      }
+    }
+    if (pre.length) {
+      if (picker.dragging === null) {
+        if (pre.length > 1) {
+          const c = mid(gr, here);
+          drawCap(g, v.board[from]!, c.x, c.y, size * 1.08, dpr);
+        }
+        ring(here, gr.cell * 0.46, Math.max(4, gr.cell * 0.12), C.navy);
+        ring(here, gr.cell * 0.46, Math.max(2, gr.cell * 0.05), C.gold);
+      }
+      for (const [sq] of targets(pre)) {
+        const c = mid(gr, sq);
+        g.beginPath();
+        g.arc(c.x, c.y, gr.cell * 0.2, 0, Math.PI * 2);
+        g.fillStyle = C.cream;
+        g.fill();
+        g.lineWidth = Math.max(2.5, gr.cell * 0.07);
+        g.strokeStyle = C.navy;
+        g.stroke();
+      }
+      if (picker.dragging !== null) {
+        const over = hitGrid(gr, picker.point);
+        const sq = over && toSq(over.col, over.row);
+        if (sq !== null && targets(pre).has(sq)) ring(sq, gr.cell * 0.4, 4, C.gold);
+        lifted = { p: v.board[from]!, x: picker.point.x, y: picker.point.y - gr.cell * 0.35, up: 1.25 };
+      }
+    }
+    if (lifted) drawCap(g, lifted.p, lifted.x, lifted.y, size * lifted.up, dpr);
 
     motion.endFrame();
-    const waitMs = Math.max(motion.remaining(now), maxAnimWait, hintText && now < hintUntil ? hintUntil - now : 0);
-    if (waitMs > 0) table.pc.animate(waitMs);
+    if (anim && now >= anim.end) anim = null;
+    if (anim) table.pc.animate(anim.end - now + 30);
   };
 
-  const table = new BoardTable(ctx.mount, draw, {
-    theme: WOOD,
-    staticDraw: (g, w, h) => drawStaticBoard(g, w, h, view?.size ?? lastSize),
+  const toSq = (col: number, row: number) => {
+    const n = view?.size ?? 8;
+    const s = row * n + col;
+    return flipped ? n * n - 1 - s : s;
+  };
+
+  const table = new BoardTable(frame.board, draw, {
+    theme: { ...PAPER, bg: () => undefined, barBg: 'none' },
+    staticDraw: (g, w, hgt) => {
+      const l = layout(w, hgt);
+      paintCloth(g, l.x, l.y, l.size, view?.size ?? 8, w < 480 ? 6 : 12);
+    },
   });
+  frame.bar.append(table.bar.el);
 
-  const updateBar = () => {
-    const v = view;
-    if (!v) return table.bar.set([]);
-    const buttons = [];
-    if (pendingPath.length > 0 && canAct && !v.over) {
-      buttons.push({
-        label: pendingPath.length > 1 ? 'Cancel jump' : 'Deselect',
-        onClick: () => {
-          pendingPath = [];
-          updateBar();
-          table.pc.redraw();
-        },
-      });
-    }
-    buttons.push({
-      label: 'Flip board',
-      onClick: () => {
-        flipped = !flipped;
-        userFlipped = true;
-        table.pc.redraw();
-      },
-    });
-    table.bar.set(buttons);
-  };
-
-  const onDown = (e: PointerEvent) => {
-    const v = view;
-    if (!v || !canAct || v.over || !lastLayout) return;
-    const p = table.pc.point(e);
-    const cell = hitGrid(lastLayout.grid, p);
-    if (!cell) {
-      if (pendingPath.length > 0) {
-        pendingPath = [];
-        updateBar();
-        table.pc.redraw();
+  const picker: SquarePicker = new SquarePicker({
+    pc: table.pc,
+    squareAt: (p) => {
+      const c = grid && hitGrid(grid, p);
+      return c ? toSq(c.col, c.row) : null;
+    },
+    canPick: (sq) => {
+      if (!canAct || !view || view.over) return false;
+      if (path.length > 1 && picker.selected === sq && path[path.length - 1] === sq) return true; // go on dragging mid-jump
+      if (!legal.some((m) => m.path[0] === sq)) return false;
+      if (picker.selected !== sq) playCheckers('lift');
+      path = [];
+      if (refused) {
+        refused = false;
+        cards();
       }
-      return;
-    }
-
-    const sq = cellToSq(cell.col, cell.row, v.size, flipped);
-    const sel = computeSelectionContext(v);
-
-    if (pendingPath.length === 0) {
-      if (sel.selectable.has(sq)) {
-        pendingPath = [sq];
-        ctx.sound('click');
-        updateBar();
-        table.pc.redraw();
-      } else if (pieceOwner(v.board[sq]!) === v.turn) {
-        ctx.sound('error');
-        hintText = sel.hasForcedCapture ? 'Must capture!' : 'Piece cannot move';
-        hintUntil = performance.now() + 1400;
-        table.pc.animate(1450);
-        table.pc.redraw();
+      queueMicrotask(bar);
+      return true;
+    },
+    canDrop: (_from, to) => canAct && targets(chain()).has(to),
+    refuse: (sq) => {
+      path = [];
+      queueMicrotask(bar);
+      if (!canAct || !view || pieceOwner(view.board[sq]!) !== view.turn) return;
+      playCheckers('no');
+      refused = true;
+      if (refuseTimer) clearTimeout(refuseTimer);
+      refuseTimer = setTimeout(() => ((refused = false), cards()), 1800);
+      cards();
+    },
+    move: (from, to, dragged) => {
+      const pre = path.length > 1 && path[path.length - 1] === from ? path : [from];
+      const ms = targets(pre).get(to);
+      if (!ms) return;
+      const next = [...pre, to];
+      const direct = starts(ms[0]!.path, next);
+      if (ms.length === 1) {
+        // Only one way to go on: play the whole jump.
+        shownHops = pre.length - 1 + (dragged && direct ? 1 : 0);
+        path = [];
+        ctx.act({ t: 'move', path: ms[0]!.path.slice() });
+        return;
       }
-      return;
-    }
-
-    // 1. Direct unambiguous final-square tap
-    const direct = sel.directFinals.get(sq);
-    if (direct) {
-      pendingPath = [];
-      updateBar();
-      ctx.act({ t: 'move', path: direct.path });
-      return;
-    }
-
-    // 2. Step-by-step next hop
-    if (sel.nextHops.has(sq)) {
-      const nextPath = [...pendingPath, sq];
-      const exact = sel.matching.find((m) => pathEqual(m.path, nextPath));
-      const longer = sel.matching.filter((m) => m.path.length > nextPath.length && pathStartsWith(m.path, nextPath));
-      if (exact && longer.length === 0) {
-        pendingPath = [];
-        updateBar();
-        ctx.act({ t: 'move', path: exact.path });
-      } else {
-        pendingPath = nextPath;
-        ctx.sound('hop');
-        updateBar();
-        table.pc.redraw();
-      }
-      return;
-    }
-
-    // 3. Clicking origin deselects
-    if (pendingPath.length === 1 && sq === pendingPath[0]) {
-      pendingPath = [];
-      updateBar();
-      table.pc.redraw();
-      return;
-    }
-
-    // 4. Switching to another selectable piece when only 1 square was selected
-    if (pendingPath.length === 1 && sel.selectable.has(sq)) {
-      pendingPath = [sq];
-      ctx.sound('click');
-      updateBar();
-      table.pc.redraw();
-      return;
-    }
-
-    // 5. Clicking elsewhere cancels selection
-    pendingPath = [];
-    updateBar();
-    table.pc.redraw();
-  };
-
-  table.pc.canvas.addEventListener('pointerdown', onDown);
-
-  return {
-    update(v, viewer, act) {
-      if (viewer !== lastViewer && !userFlipped) {
-        flipped = viewer === 1;
-      }
-      lastViewer = viewer;
-
-      if (v.size !== lastSize) {
-        lastSize = v.size;
-        table.pc.invalidateStatic();
-      }
-
-      if (lastMoves >= 0 && v.moves > lastMoves && v.lastMove) {
-        pendingAnim = { move: v.lastMove, oldBoard: prevBoard ?? v.board };
-        table.pc.animate(Math.max(450, v.lastMove.path.length * 220 + 250));
-      } else if (lastMoves < 0 || v.moves < lastMoves) {
-        pendingAnim = null;
-        activeAnim = null;
-      }
-
-      prevBoard = v.board.slice();
-      view = v;
-      canAct = act;
-      lastMoves = v.moves;
-      pendingPath = [];
-      hintText = null;
-      updateBar();
+      path = next;
+      picker.selected = to;
+      playCheckers('jump', next.length - 1);
+      bar();
       table.pc.redraw();
     },
+  });
+
+  // ---- cards, move list, buttons ----
+  const card = (c: DuelCard, v: CheckersView, seat: 0 | 1) => {
+    const n = countPieces(v.board);
+    const own = seat === 0 ? n.s0 : n.s1;
+    const other = seat === 0 ? n.s1 : n.s0;
+    const active = !v.over && v.turn === seat;
+    const jump = active && generateLegalMoves(v.board, v.turn, v.size, v.settings).some((m) => m.captured.length > 0) && (v.settings.variant === 'international' || v.settings.forcedCapture);
+    const you = ctx.localSeats.length === 1 && ctx.localSeats[0] === seat;
+    const note = v.over ? (v.winner === seat ? ' · won' : '') : !active ? '' : refused ? (jump ? ' · play a ringed cap' : ' · that cap is stuck') : jump ? ' · must jump' : ' · to move';
+    c.set({ name: v.names[seat], side: `${SIDE[seat]}${you ? ' (you)' : ''}${note}`, active, lead: own > other ? `+${own - other}` : '' });
+    const mk = fitCanvas(c.mark);
+    if (mk) drawCap(mk.g, seat === 0 ? 1 : -1, mk.w / 2, mk.h / 2, mk.w, mk.dpr);
+    const won = initialPieceCount(v.size) - other;
+    c.caps.setAttribute('aria-label', won ? `${won} caps won` : 'No caps won');
+    const cp = fitCanvas(c.caps);
+    if (!cp) return;
+    const step = Math.min(cp.h * 0.6, (cp.w - cp.h) / Math.max(1, won - 1));
+    for (let i = 0; i < won; i++) drawCap(cp.g, seat === 0 ? -1 : 1, cp.h / 2 + i * step, cp.h / 2, cp.h, cp.dpr);
+  };
+  const cards = () => {
+    if (!view) return;
+    card(frame.top, view, flipped ? 0 : 1);
+    card(frame.bottom, view, flipped ? 1 : 0);
+  };
+  const ro = new ResizeObserver(cards);
+  ro.observe(frame.el);
+
+  const sheet = (v: CheckersView) => {
+    const last = v.log.length - 1;
+    const text = (m: string | undefined) => (m ?? '').replace(/x/g, '×').replace(/-/g, '–').replace('K', ' ★');
+    const rows: HTMLElement[] = [];
+    for (let i = 0; i <= last; i += 2) {
+      const cell = (k: number) => h('span', { class: k === last ? 'now' : '', text: text(v.log[k]) });
+      rows.push(h('div', { class: 'ck-row' }, h('i', { text: `${i / 2 + 1}` }), cell(i), cell(i + 1)));
+    }
+    if (!rows.length) rows.push(h('span', { class: 'ck-empty', text: 'Moves go on the tab here.' }));
+    const left = Math.ceil((v.settings.drawAfter * 2 - v.noProgress) / 2);
+    if (!v.over && left <= 10) rows.push(h('div', { class: 'ck-count', text: left === 1 ? 'Draw after 1 more quiet move each' : `Draw after ${left} more quiet moves each` }));
+    frame.sheet.replaceChildren(...rows);
+    frame.scrollSheet();
+  };
+
+  const bar = () => {
+    table.bar.set([
+      ...(path.length > 1 && canAct ? [{ label: 'Start the jump again', onClick: () => ((path = []), picker.clear(), bar()) }] : []),
+      {
+        label: 'Flip',
+        hint: 'Turn the board around',
+        onClick: () => {
+          flipped = !flipped;
+          motion.clear();
+          anim = null;
+          path = [];
+          picker.clear();
+          table.pc.redraw();
+          cards();
+          bar();
+        },
+      },
+    ]);
+  };
+
+  return {
+    update(v, _viewer, act) {
+      const prev = view;
+      if (prev && prev.moves === v.moves && prev.over === v.over && act === canAct) {
+        view = v;
+        return cards(); // nothing was played: keep the picked-up cap
+      }
+      view = v;
+      canAct = act;
+      if (prev?.size !== v.size) table.pc.invalidateStatic();
+      const now = performance.now();
+      if (prev && v.moves === prev.moves + 1 && v.lastMove && grid) {
+        const lm = v.lastMove;
+        const to = lm.path[lm.path.length - 1]!;
+        const mine = ctx.localSeats.includes(lm.seat) ? Math.min(shownHops, lm.path.length - 1) : 0;
+        const rest = lm.path.slice(mine);
+        const hops = rest.length - 1;
+        const jump = lm.captured.length > 0;
+        if (reducedMotion() || !hops) {
+          playCheckers(lm.promoted ? 'crown' : jump ? 'jump' : 'slide', lm.path.length - 1);
+        }
+        if (!reducedMotion()) {
+          const ms = jump ? HOP_MS : SLIDE_MS;
+          const pts: PathPoint[] = rest.map((sq) => ({ ...mid(grid!, sq), dur: ms, hop: jump ? grid!.cell * 0.32 : 0 }));
+          if (hops) motion.path(`c${to}`, pts, ms, { now });
+          const land = now + hops * ms;
+          const end = land + (lm.promoted ? TURN_MS : jump ? 160 : 0);
+          anim = {
+            key: `c${to}`,
+            start: now,
+            hops,
+            step: mine,
+            heard: 0,
+            gone: lm.captured.map((sq, i) => ({ sq, piece: prev.board[sq]!, at: now + Math.max(0, i - mine + 0.6) * ms })),
+            crown: lm.promoted ? { sq: to, at: land, heard: !hops } : null,
+            end,
+          };
+          settleAt = end;
+          table.pc.animate(end - now + 40);
+        }
+      } else {
+        motion.clear();
+        anim = null;
+      }
+      if (v.over && prev && !prev.over) setTimeout(() => playCheckers('end'), Math.max(0, settleAt - now));
+      shownHops = 0;
+      refused = false;
+      legal = act && !v.over ? generateLegalMoves(v.board, v.turn, v.size, v.settings) : [];
+      path = [];
+      picker.clear();
+      cards();
+      sheet(v);
+      bar();
+      if (mustJump()) {
+        pulseFrom = Math.max(now, settleAt);
+        table.pc.animate(pulseFrom - now + PULSE_MS);
+      }
+      table.pc.redraw();
+    },
+    settleMs: () => Math.max(0, settleAt - performance.now()),
     destroy() {
-      table.pc.canvas.removeEventListener('pointerdown', onDown);
+      if (refuseTimer) clearTimeout(refuseTimer);
+      ro.disconnect();
+      picker.destroy();
       table.destroy();
+      frame.destroy();
     },
   };
 }

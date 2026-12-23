@@ -1,3 +1,8 @@
+import '@fontsource/shrikhand/latin-400.css';
+import '@fontsource/nunito-sans/latin-600.css';
+import '@fontsource/nunito-sans/latin-700.css';
+import '@fontsource/nunito-sans/latin-800.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
@@ -11,40 +16,36 @@ import {
   type CheckersView,
 } from './engine';
 import type { CheckersVariant } from './types';
-import { BLACK_SEAT_COLOR, createUI, RED_SEAT_COLOR } from './ui';
+import { renderHero } from './hero';
+import { renderResults } from './results';
+import { createUI, SEAT_COLORS } from './ui';
 
-/** Home-card icon: diner-style red & black checkerboard with two checker discs and a gold king crown. viewBox 0 0 100 100. */
+/** Home-card icon: bottle caps on a checked cloth. viewBox 0 0 100 100. */
 const icon = `
-  <rect x="10" y="10" width="80" height="80" rx="10" fill="#181414" stroke="#b91c1c" stroke-width="3.2"/>
-  <rect x="16" y="16" width="34" height="34" fill="#f3e6cb"/>
-  <rect x="50" y="16" width="34" height="34" fill="#7d503b"/>
-  <rect x="16" y="50" width="34" height="34" fill="#7d503b"/>
-  <rect x="50" y="50" width="34" height="34" fill="#f3e6cb"/>
-  <!-- Red King Disc -->
-  <circle cx="33" cy="67" r="13" fill="#d62828" stroke="#7f1d1d" stroke-width="2"/>
-  <circle cx="33" cy="67" r="9.2" fill="none" stroke="#7f1d1d" stroke-width="1.3"/>
-  <polygon points="33,60 35,64.8 40,65 36.2,68.2 37.5,73 33,70.2 28.5,73 29.8,68.2 26,65 31,64.8" fill="#fbbf24"/>
-  <!-- Black Man Disc -->
-  <circle cx="67" cy="33" r="13" fill="#222227" stroke="#c2c4d0" stroke-width="2"/>
-  <circle cx="67" cy="33" r="9.2" fill="none" stroke="#c2c4d0" stroke-width="1.2"/>
-  <circle cx="67" cy="33" r="5" fill="none" stroke="#c2c4d0" stroke-width="1.1"/>`;
+  <rect x="10" y="10" width="80" height="80" rx="12" fill="#fff6e6" stroke="#17375e" stroke-width="3"/>
+  <rect x="50" y="16" width="34" height="34" fill="#e06a5f"/>
+  <rect x="16" y="50" width="34" height="34" fill="#e06a5f"/>
+  <circle cx="67" cy="33" r="14" fill="#17375e" stroke="#fff6e6" stroke-width="3" stroke-dasharray="3.2 1.2"/><circle cx="67" cy="33" r="9" fill="none" stroke="#fff6e6" stroke-width="1.6"/>
+  <circle cx="67" cy="33" r="4" fill="#fff6e6"/>
+  <circle cx="33" cy="67" r="14" fill="#9c1914" stroke="#fff6e6" stroke-width="3" stroke-dasharray="3.2 1.2"/><circle cx="33" cy="67" r="9" fill="none" stroke="#fff6e6" stroke-width="1.6"/>
+  <polygon points="33,59 35.4,64.2 41,64.8 36.8,68.6 38,74 33,71.2 28,74 29.2,68.6 25,64.8 30.6,64.2" fill="#f2b33d"/>`;
 
 const game: GameDef<CheckersState, CheckersAction, CheckersView, CheckersSettings> = {
   id: 'checkers',
   name: 'Checkers',
   blurb: 'Classic 8×8 English checkers and 10×10 International draughts with flying kings.',
   rules: [
-    'Red moves first. Men step diagonally forward onto dark squares and capture by jumping over opponent pieces.',
-    'Forced capture is on by default: when a jump is available, you must take it (multi-jumps continue in the same turn).',
-    'In English (8×8), men move/capture forward only, kings move one square, and reaching the far row ends the move as a king.',
-    'In International (10×10), men capture backwards too, kings fly along diagonals, and you must take the capture path with the most pieces.',
-    'Win by capturing all opponent pieces or leaving them with no legal moves. Draws occur on threefold repetition or N moves without capture/promotion.',
+    'Red moves first. Caps step diagonally forward on the red squares, and jump over the other side’s caps to win them.',
+    'If you can jump, you must (you can switch this off in English rules). A jump goes on in the same turn while there is more to take.',
+    'Reach the far row and your cap is turned over: it is a king and may go backwards. In English rules (8×8) kings go one square at a time.',
+    'In International rules (10×10) every cap may jump backwards, kings go any distance, and you must take the jump that wins the most.',
+    'You win when the other side has no caps or no move left. It is a draw if a position comes up three times, or after 40 moves each (you can change this) without a jump or a move by a man.',
   ],
   minPlayers: 2,
   maxPlayers: 2,
   hiddenInfo: false,
   order: 40,
-  seatColor: (seat) => (seat === 0 ? RED_SEAT_COLOR : BLACK_SEAT_COLOR),
+  seatColor: (seat) => SEAT_COLORS[seat === 0 ? 0 : 1],
   icon,
   settings: {
     defaults: DEFAULT_SETTINGS,
@@ -52,7 +53,7 @@ const game: GameDef<CheckersState, CheckersAction, CheckersView, CheckersSetting
     summary(s) {
       const parts = [s.variant === 'international' ? 'International 10×10' : 'English 8×8'];
       if (s.variant === 'english' && !s.forcedCapture) parts.push('Optional capture');
-      parts.push(`Draw ${s.drawAfter}`);
+      parts.push(`Draw after ${s.drawAfter} quiet moves each`);
       return parts.join(' · ');
     },
     form(get, set, disabled) {
@@ -71,7 +72,7 @@ const game: GameDef<CheckersState, CheckersAction, CheckersView, CheckersSetting
           { disabled },
         ),
         segmented<number>(
-          'Draw without capture/crown',
+          'Draw after quiet king moves, each side',
           [
             { value: 25, text: '25', sub: 'Fast' },
             { value: 40, text: '40', sub: 'Standard' },
@@ -101,8 +102,16 @@ const game: GameDef<CheckersState, CheckersAction, CheckersView, CheckersSetting
       );
     },
   },
+  tips: [
+    'Tap a cap, then tap where it should go. You can also drag it.',
+    'A dashed ring means that cap can jump, and you have to take one.',
+    'For a long jump, tap the last square, or each landing on the way.',
+  ],
   engine,
   createUI,
+  renderHero,
+  renderResults,
+  botWorker: () => new Worker(new URL('./bot.worker.ts', import.meta.url), { type: 'module' }),
 };
 
 export default game;

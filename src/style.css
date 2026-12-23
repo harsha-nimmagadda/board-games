@@ -502,3 +502,5 @@ table.results tr.me td { background: rgba(232, 182, 76, .12); }
 
 /* Play buttons side by side when there is room. */
 @media (min-width: 600px) { .gamepage-body > .menu { max-width: none; width: 100%; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+
+.turn-banner { white-space: nowrap; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }

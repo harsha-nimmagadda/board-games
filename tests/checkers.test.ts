@@ -335,7 +335,7 @@ describe('win conditions, draws, immutability, and validation', () => {
     expect(won2.endReason).toBe('no-moves');
   });
 
-  it('draws by no-progress counter and resets counter on capture or promotion', () => {
+  it('counts quiet moves by each side and resets counter on capture or promotion', () => {
     // drawAfter: 10 (clamped minimum)
     let s = customState(
       [
@@ -344,6 +344,7 @@ describe('win conditions, draws, immutability, and validation', () => {
       ],
       0,
       { drawAfter: 10 },
+      { noProgress: 10 }, // five quiet moves each already
     );
 
     // Make 9 non-progress king moves (using non-repeating squares)
@@ -362,9 +363,9 @@ describe('win conditions, draws, immutability, and validation', () => {
       s = apply(s, seat, { t: 'move', path: [sq(from[0], from[1]), sq(to[0], to[1])] }, 0)!;
       expect(s.over).toBe(false);
     }
-    expect(s.noProgress).toBe(9);
+    expect(s.noProgress).toBe(19);
 
-    // 10th non-progress move triggers draw
+    // The 20th single move is the 10th by each side: draw
     s = apply(s, 1, { t: 'move', path: [sq(3, 2), sq(2, 1)] }, 0)!;
     expect(s.over).toBe(true);
     expect(s.winner).toBeNull();
@@ -379,7 +380,7 @@ describe('win conditions, draws, immutability, and validation', () => {
       ],
       0,
       { drawAfter: 10 },
-      { noProgress: 9 },
+      { noProgress: 19 },
     );
     const wonOn10 = apply(sWinOn10, 0, { t: 'move', path: [sq(6, 3), sq(7, 2)] }, 0)!;
     expect(wonOn10.over).toBe(true);
@@ -394,11 +395,31 @@ describe('win conditions, draws, immutability, and validation', () => {
       ],
       0,
       { drawAfter: 10 },
-      { noProgress: 9 },
+      { noProgress: 19 },
     );
     const afterPromo = apply(sPromo, 0, { t: 'move', path: [sq(1, 2), sq(0, 3)] }, 0)!;
     expect(afterPromo.over).toBe(false);
     expect(afterPromo.noProgress).toBe(0);
+  });
+
+  it('restarts the draw count when a man moves, and keeps counting king moves', () => {
+    const at = () => customState([[5, 0, MAN_0], [7, 6, KING_0], [0, 1, KING_1]], 0, { drawAfter: 10 }, { noProgress: 19 });
+    const man = apply(at(), 0, { t: 'move', path: [sq(5, 0), sq(4, 1)] }, 0)!;
+    expect(man.over).toBe(false);
+    expect(man.noProgress).toBe(0);
+    const king = apply(at(), 0, { t: 'move', path: [sq(7, 6), sq(6, 5)] }, 0)!;
+    expect(king.endReason).toBe('no-progress');
+    expect(game.engine.summary(game.engine.view(king, null)).outcome!.text).toContain('10 moves each');
+  });
+
+  it('writes moves in draughts notation and rejects a bad list from the network', () => {
+    let s = init(players(), DEFAULT_SETTINGS, 1, 0);
+    s = apply(s, 0, { t: 'move', path: [sq(5, 2), sq(4, 3)] }, 0)!;
+    expect(s.log).toEqual(['22-18']);
+    const v = JSON.parse(JSON.stringify(game.engine.view(s, null)));
+    expect(game.engine.parseView(v)).not.toBeNull();
+    expect(game.engine.parseView({ ...v, log: ['<b>'] })).toBeNull();
+    expect(game.engine.parseView({ ...v, log: undefined })).toBeNull();
   });
 
   it('draws on threefold repetition', () => {

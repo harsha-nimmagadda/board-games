@@ -9,7 +9,7 @@ export interface CheckersSettings {
   variant: CheckersVariant;
   /** English Checkers rule: when on (default), captures are mandatory. Always enforced in International. */
   forcedCapture: boolean;
-  /** Draw after N moves (plies) without capture or promotion. */
+  /** Draw after N moves by EACH side without a jump or a move by a man. */
   drawAfter: number;
 }
 
@@ -40,7 +40,10 @@ export interface CheckersState {
   board: number[];
   turn: 0 | 1;
   moves: number;
+  /** Single moves (both sides) since the last jump or move by a man. */
   noProgress: number;
+  /** Every move in draughts notation: "11-15", "22x15x6", with a K when the man was crowned. */
+  log: string[];
   lastMove: CheckersLastMove | null;
   over: boolean;
   winner: 0 | 1 | null;

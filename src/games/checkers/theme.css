@@ -1,0 +1,102 @@
+/* Checkers: "The soda counter". Everything is scoped to this game. */
+html[data-game="checkers"] {
+  --bg: #78c6b4; --panel: #fff6e6; --panel-2: #fffbf3; --input-bg: #fffbf3;
+  --border: #17375e; --border-soft: rgba(23, 55, 94, .22);
+  --text: #17375e; --dim: #40597a; --accent: #b3221b; --accent-ink: #fff6e6; --danger: #b3221b;
+  --font: 'Nunito Sans', system-ui, sans-serif; --font-display: 'Shrikhand', Georgia, serif;
+  color-scheme: light; background: #78c6b4;
+}
+html[data-game="checkers"] body { background: #78c6b4 radial-gradient(rgba(255, 255, 255, .28) 1.5px, transparent 2px) 0 0 / 22px 22px; color: var(--text); }
+html[data-game="checkers"] :is(h1, h2, h3, .modal-title) { letter-spacing: 0; font-weight: 400; }
+html[data-game="checkers"] select option { background: #fffbf3; }
+html[data-game="checkers"] ::placeholder { color: #5b6f8a; }
+html[data-game="checkers"] .mbar { background: #17375e; color: #fff6e6; border-bottom: 5px solid #fff6e6; }
+html[data-game="checkers"] .mbar-title h2 { color: #fff6e6; }
+html[data-game="checkers"] .mbar-status { color: #cfe5ea; }
+html[data-game="checkers"] .mbar-status.my-turn { color: #f7c765; animation: none; }
+html[data-game="checkers"] :is(.btn, .icon-btn, .modal-close) { border: 2px solid #17375e; border-radius: 999px; background: #fff6e6; color: #17375e; box-shadow: 0 3px 0 #17375e; font-weight: 800; }
+html[data-game="checkers"] .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #17375e; }
+html[data-game="checkers"] :is(.btn, .icon-btn):hover:not(:disabled) { background: #ffe9c4; border-color: #17375e; }
+html[data-game="checkers"] .btn.primary { background: #b3221b; color: #fff6e6; }
+html[data-game="checkers"] .btn.primary:hover:not(:disabled) { background: #c92f27; }
+html[data-game="checkers"] .mbar :is(.icon-btn) { background: transparent; border-color: #fff6e6; color: #fff6e6; box-shadow: none; }
+html[data-game="checkers"] .modal-close { box-shadow: none; }
+html[data-game="checkers"] :is(.panel, .modal, .tips) { background: #fff6e6; border: 2px solid #17375e; border-radius: 18px; color: #17375e; box-shadow: 0 6px 0 rgba(23, 55, 94, .35); }
+html[data-game="checkers"] .seg { border-radius: 12px; }
+html[data-game="checkers"] .seg.on { background: #ffe1a6; }
+
+/* start screen */
+.ck-hero { width: 100%; background: #fff6e6; border: 2px solid #17375e; border-radius: 18px; overflow: hidden; color: #17375e; }
+.ck-awning { height: 26px; background: repeating-linear-gradient(90deg, #b3221b 0 24px, #fff6e6 24px 48px); border-bottom: 2px solid #17375e; }
+.ck-hero-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px 16px; }
+.ck-hero-text { flex: 1; min-width: 0; }
+.ck-hero-title { margin: 0; font: 400 clamp(2rem, 9vw, 3.5rem)/1 'Shrikhand', Georgia, serif; color: #b3221b; }
+.ck-hero-sub { margin: 8px 0 0; line-height: 1.35; font-weight: 700; }
+.ck-hero-bottle { flex: none; width: 56px; }
+.ck-hero-bottle svg { display: block; width: 100%; }
+.ck-position { display: block; flex: none; width: 176px; height: 176px; border: 3px solid #fff6e6; outline: 2px solid #17375e; border-radius: 4px; box-sizing: content-box; }
+@media (max-width: 480px) {
+  .ck-hero-row { display: grid; grid-template-columns: 1fr auto; padding: 12px 14px 14px; }
+  .ck-hero-text { grid-column: 1 / -1; }
+  .ck-hero-bottle { width: 50px; justify-self: center; }
+  .ck-hero .ck-position { width: 150px; height: 150px; }
+  .ck-hero-title { font-size: 2.9rem; }
+  .ck-hero-sub { margin-top: 4px; }
+}
+
+/* match */
+html[data-game="checkers"] .duel-card { background: #fff6e6; border: 2px solid rgba(23, 55, 94, .45); border-radius: 24px; }
+html[data-game="checkers"] .duel-card.active { background: #ffe1a6; border-color: #17375e; box-shadow: 0 3px 0 #17375e; }
+html[data-game="checkers"] .duel-name { font-weight: 800; }
+html[data-game="checkers"] .duel-side { color: #40597a; }
+html[data-game="checkers"] .duel-card.active .duel-side { color: #17375e; font-weight: 700; }
+html[data-game="checkers"] .duel-lead { font-family: 'Shrikhand', serif; font-weight: 400; color: #b3221b; padding-right: 6px; }
+html[data-game="checkers"] .duel-sheet { background: #fff6e6; font-weight: 700; font-variant-numeric: tabular-nums; border-block: 2px dashed rgba(23, 55, 94, .4); }
+html[data-game="checkers"] .ck-row { display: inline-flex; gap: 7px; }
+html[data-game="checkers"] .ck-row i { font-style: normal; font-weight: 600; font-size: .78rem; line-height: 1.9; color: #40597a; }
+html[data-game="checkers"] .ck-row .now { background: #ffd27a; border-radius: 8px; padding: 0 6px; }
+html[data-game="checkers"] :is(.ck-empty, .ck-count) { font-size: .88rem; font-weight: 600; color: #40597a; }
+html[data-game="checkers"] .ck-count { color: #b3221b; font-weight: 700; }
+html[data-game="checkers"] .board-bar { background: none !important; padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); }
+@media (orientation: landscape) and (min-width: 560px) {
+  html[data-game="checkers"] .duel-sheet { border: 2px solid rgba(23, 55, 94, .45); border-radius: 14px; padding: 6px 12px; }
+  html[data-game="checkers"] .ck-row { display: grid; grid-template-columns: 2em 1fr 1fr; line-height: 26px; border-bottom: 1px dashed rgba(23, 55, 94, .25); }
+  html[data-game="checkers"] .ck-row .now { justify-self: start; }
+  html[data-game="checkers"] .ck-count { white-space: normal; padding-top: 4px; }
+}
+html[data-game="checkers"] .turn-banner { top: 6px; padding: 5px 20px; font-size: 1.15rem; font-weight: 400; border: 2px solid #17375e; border-radius: 999px; background: #f2b33d; color: #17375e; box-shadow: 0 4px 0 #17375e; transform: translate(-50%, 0); animation-name: ck-banner; }
+@keyframes ck-banner { 0% { opacity: 0; transform: translate(-50%, -60%) scale(.7); } 12% { transform: translate(-50%, 0) scale(1.06); } 18%, 82% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 0); } }
+html[data-game="checkers"] .tips { bottom: auto; top: calc(50% - 58px); translate: 0 -50%; }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="checkers"] .tips { left: auto; right: 12px; transform: none; width: clamp(240px, 28vw, 320px); } }
+
+/* results */
+html[data-game="checkers"] .modal.results { width: min(560px, 100%); }
+.ck-bill { display: flex; gap: 14px; align-items: center; margin-top: 8px; }
+.ck-bill .ck-position { width: 150px; height: 150px; }
+.ck-bill-rows { flex: 1; min-width: 0; }
+.ck-bill-row + .ck-bill-row { border-top: 2px dashed rgba(23, 55, 94, .4); margin-top: 8px; padding-top: 8px; }
+.ck-bill-name { display: flex; align-items: baseline; gap: 8px; }
+.ck-bill-name b { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-bill-name span { font-size: .85rem; color: #40597a; }
+.ck-bill-name em { margin-left: auto; font: 400 .95rem 'Shrikhand', serif; color: #b3221b; }
+.ck-caprow { display: block; width: 100%; max-width: 250px; height: auto; margin: 4px 0; }
+.ck-none { margin: 4px 0 !important; color: #40597a; font-size: .9rem; }
+html[data-game="checkers"] .ck-bill-facts { margin: 0; font-size: .88rem; }
+@media (max-width: 480px) { .ck-bill { flex-direction: column; align-items: stretch; gap: 10px; } .ck-bill .ck-position { align-self: center; width: 136px; height: 136px; } }
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .ck-awning { height: 14px; }
+  .ck-hero-row { padding: 8px 16px; }
+  .ck-hero .ck-position { width: 104px; height: 104px; }
+  .ck-hero-bottle { width: 36px; }
+  .ck-hero-title { font-size: 2.6rem; }
+  html[data-game="checkers"] .modal.results { width: min(640px, 100%); }
+  html[data-game="checkers"] .modal.results .modal-head { padding: 8px 16px 2px; }
+  html[data-game="checkers"] .modal.results .modal-body { padding: 2px 16px 8px; }
+  html[data-game="checkers"] .modal.results .modal-foot { padding: 8px 16px 11px; }
+  .ck-bill { margin-top: 0; }
+  .ck-bill .ck-position { width: 132px; height: 132px; }
+  .ck-bill .ck-caprow { max-width: 210px; margin: 2px 0; }
+  .ck-bill-row + .ck-bill-row { margin-top: 5px; padding-top: 5px; }
+}

@@ -23,13 +23,13 @@ import { renderHero } from './hero';
 import { renderResults } from './results';
 import { createUI } from './ui';
 
-/** Home-card icon: maple/walnut inlaid board with ivory knight & ebony crown. viewBox 0 0 100 100. */
+/** Home-card icon: bottle-green and cream board with ivory knight & ebony crown. viewBox 0 0 100 100. */
 const icon = `
-  <rect x="10" y="10" width="80" height="80" rx="10" fill="#3b2111" stroke="#c99b49" stroke-width="2.5"/>
-  <rect x="16" y="16" width="34" height="34" fill="#efd8b4"/>
-  <rect x="50" y="16" width="34" height="34" fill="#8f5b34"/>
-  <rect x="16" y="50" width="34" height="34" fill="#8f5b34"/>
-  <rect x="50" y="50" width="34" height="34" fill="#efd8b4"/>
+  <rect x="10" y="10" width="80" height="80" rx="6" fill="#14201c" stroke="#c9a24b" stroke-width="2.5"/>
+  <rect x="16" y="16" width="34" height="34" fill="#f3ead6"/>
+  <rect x="50" y="16" width="34" height="34" fill="#2a5f4e"/>
+  <rect x="16" y="50" width="34" height="34" fill="#2a5f4e"/>
+  <rect x="50" y="50" width="34" height="34" fill="#f3ead6"/>
   <!-- Ivory Knight -->
   <path d="M27 72 Q29 58 37 51 Q31 52 25 51 Q21 49 23 43 Q27 35 34 31 L36 22 L43 27 L49 23 L50 29 Q62 34 62 54 Q61 65 57 72 Z" fill="#fbf5e6" stroke="#2b1d14" stroke-width="2.6"/>
   <rect x="24" y="72" width="36" height="7" rx="3" fill="#efe2c4" stroke="#2b1d14" stroke-width="2.4"/>

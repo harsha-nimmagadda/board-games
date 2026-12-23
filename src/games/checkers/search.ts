@@ -11,6 +11,7 @@ import {
   generateCaptureMoves,
   generateLegalMoves,
   isKing,
+  isProgress,
   pieceOwner,
 } from './rules';
 import type { CheckersMove, CheckersSettings, CheckersVariant } from './types';
@@ -312,7 +313,7 @@ function quiesce(
     ctx.aborted = true;
     return 0;
   }
-  if (noProgress >= ctx.settings.drawAfter) return 0;
+  if (noProgress >= ctx.settings.drawAfter * 2) return 0;
 
   const captures = generateCaptureMoves(board, turn, ctx.size, ctx.settings.variant);
   const forced = ctx.settings.variant === 'international' || ctx.settings.forcedCapture;
@@ -363,7 +364,7 @@ function negamax(
     return 0;
   }
 
-  if (noProgress >= ctx.settings.drawAfter) return 0;
+  if (noProgress >= ctx.settings.drawAfter * 2) return 0;
 
   const [hi, lo] = boardZobrist(board, turn);
   if (ply > 0 && isRepetition(ctx, hi, lo, ply)) {
@@ -410,7 +411,7 @@ function negamax(
   for (let i = 0; i < legal.length; i++) {
     const m = legal[i]!;
     const nextBoard = applyMoveToBoard(board, m, turn);
-    const nextNoProgress = m.captured.length > 0 || m.promoted ? 0 : noProgress + 1;
+    const nextNoProgress = isProgress(board, m) ? 0 : noProgress + 1;
     const score = -negamax(nextBoard, nextTurn, depth - 1, -beta, -alpha, ply + 1, nextNoProgress, ctx);
     if (ctx.aborted) return 0;
 
@@ -536,7 +537,7 @@ export function searchBestMove(
     for (let i = 0; i < legal.length; i++) {
       const m = legal[i]!;
       const nextBoard = applyMoveToBoard(board, m, turn);
-      const nextNoProgress = m.captured.length > 0 || m.promoted ? 0 : noProgress + 1;
+      const nextNoProgress = isProgress(board, m) ? 0 : noProgress + 1;
       const score = -negamax(nextBoard, nextTurn, depth - 1, -beta, -alpha, 1, nextNoProgress, ctx);
       if (ctx.aborted) break;
       if (score > iterScore) {

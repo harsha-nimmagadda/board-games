@@ -12,7 +12,9 @@ import {
   generateLegalMoves,
   initialPieceCount,
   isDarkSquare,
+  isProgress,
   matchLegalMove,
+  moveText,
   positionKey,
 } from './rules';
 import type {
@@ -53,12 +55,13 @@ export function init(players: PlayerInfo[], st: CheckersSettings, _seed: number,
   const board = createInitialBoard(size);
   const key = positionKey(board, 0, size);
   return {
-    names: [players[0]?.name ?? 'Red', players[1]?.name ?? 'Black'],
+    names: [players[0]?.name ?? 'Red', players[1]?.name ?? 'Blue'],
     size,
     board,
     turn: 0,
     moves: 0,
     noProgress: 0,
+    log: [],
     lastMove: null,
     over: false,
     winner: null,
@@ -85,7 +88,7 @@ export function apply(s: CheckersState, seat: Seat, a: CheckersAction, _now: num
 
   const nextBoard = applyMoveToBoard(s.board, matched, s.turn);
   const nextTurn: 0 | 1 = s.turn === 0 ? 1 : 0;
-  const madeProgress = matched.captured.length > 0 || matched.promoted;
+  const madeProgress = isProgress(s.board, matched);
   const noProgress = madeProgress ? 0 : s.noProgress + 1;
   const nextKey = positionKey(nextBoard, nextTurn, s.size);
 
@@ -109,7 +112,7 @@ export function apply(s: CheckersState, seat: Seat, a: CheckersAction, _now: num
       over = true;
       winner = s.turn;
       endReason = 'no-moves';
-    } else if (noProgress >= s.settings.drawAfter) {
+    } else if (noProgress >= s.settings.drawAfter * 2) {
       over = true;
       winner = null;
       endReason = 'no-progress';
@@ -127,6 +130,7 @@ export function apply(s: CheckersState, seat: Seat, a: CheckersAction, _now: num
     turn: nextTurn,
     moves: s.moves + 1,
     noProgress,
+    log: [...s.log, moveText(matched, s.size)],
     lastMove: {
       seat: s.turn,
       path: matched.path.slice(),
@@ -149,6 +153,7 @@ export function view(s: CheckersState): CheckersView {
     turn: s.turn,
     moves: s.moves,
     noProgress: s.noProgress,
+    log: s.log,
     lastMove: s.lastMove,
     over: s.over,
     winner: s.winner,
@@ -159,7 +164,7 @@ export function view(s: CheckersState): CheckersView {
 
 export function parseView(x: unknown): CheckersView | null {
   if (!isObj(x)) return null;
-  const { names, size, board, turn, moves, noProgress, lastMove, over, winner, endReason, settings } = x;
+  const { names, size, board, turn, moves, noProgress, log, lastMove, over, winner, endReason, settings } = x;
 
   if (!Array.isArray(names) || names.length !== 2) return null;
   if (!names.every((nm) => typeof nm === 'string' && nm.length <= 40)) return null;
@@ -182,6 +187,7 @@ export function parseView(x: unknown): CheckersView | null {
 
   if (turn !== 0 && turn !== 1) return null;
   if (!isInt(moves, 0, 1e7) || !isInt(noProgress, 0, 1e7)) return null;
+  if (!Array.isArray(log) || log.length > 5000 || !log.every((m) => typeof m === 'string' && m.length < 80 && /^\d+([-x]\d+)+K?$/.test(m))) return null;
   if (typeof over !== 'boolean') return null;
 
   if (winner !== null && winner !== 0 && winner !== 1) return null;
@@ -214,22 +220,24 @@ export function summary(v: CheckersView): ViewSummary {
 
   if (v.over) {
     let text: string;
+    let status: string | null = null;
     if (v.winner !== null) {
       const winName = v.names[v.winner] ?? `P${v.winner + 1}`;
       const loseName = v.names[1 - v.winner] ?? `P${2 - v.winner}`;
       text =
         v.endReason === 'no-pieces'
-          ? `${winName} wins — ${loseName} has no pieces left`
-          : `${winName} wins — ${loseName} has no legal moves`;
+          ? `${loseName} has no pieces left`
+          : `${loseName} has no move left`;
+      status = `${winName} wins: ${text}`;
     } else if (v.endReason === 'repetition') {
       text = 'Draw by threefold repetition';
     } else {
-      text = `Draw — ${v.settings.drawAfter} moves without capture or promotion`;
+      text = `Draw: ${v.settings.drawAfter} moves each without a jump or a move by a man`;
     }
     return {
       toAct: [],
       scores,
-      status: text,
+      status: status ?? text,
       outcome: {
         winners: v.winner !== null ? [v.winner] : [],
         text,
@@ -244,12 +252,12 @@ export function summary(v: CheckersView): ViewSummary {
     const caps = v.lastMove.captured.length;
     const actionText =
       caps > 1
-        ? `${prevName} captured ${caps} pieces`
+        ? `${prevName} jumped ${caps} pieces`
         : caps === 1
-          ? `${prevName} captured a piece`
+          ? `${prevName} jumped a piece`
           : `${prevName} moved`;
-    const crownText = v.lastMove.promoted ? ' · Kinged!' : '';
-    status = `${actionText}${crownText} · ${nextName}'s turn`;
+    const crownText = v.lastMove.promoted ? ' · Crowned!' : '';
+    status = `${actionText}${crownText}`;
   }
 
   return {

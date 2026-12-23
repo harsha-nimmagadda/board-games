@@ -304,6 +304,20 @@ export function applyMoveToBoard(
   return next;
 }
 
+/** Standard draughts number (1-32 or 1-50) of a dark square, counted from the top left. */
+export function squareNumber(sq: number, size: 8 | 10): number {
+  return Math.floor(sq / size) * (size / 2) + ((sq % size) >> 1) + 1;
+}
+
+/** A jump or a move by a man. Neither can be undone, so both restart the draw count. */
+export function isProgress(board: readonly number[], m: CheckersMove): boolean {
+  return m.captured.length > 0 || !isKing(board[m.path[0]!]!);
+}
+
+export function moveText(m: CheckersMove, size: 8 | 10): string {
+  return m.path.map((sq) => squareNumber(sq, size)).join(m.captured.length ? 'x' : '-') + (m.promoted ? 'K' : '');
+}
+
 export function matchLegalMove(legal: readonly CheckersMove[], path: readonly number[]): CheckersMove | null {
   for (let i = 0; i < legal.length; i++) {
     const m = legal[i]!;
