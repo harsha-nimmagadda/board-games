@@ -60,6 +60,14 @@ export interface BGGameResult {
   byDrop: boolean;
 }
 
+/** A whole finished turn, for the story line and the marks on the board. */
+export interface BGLastPlay {
+  seat: Seat;
+  dice: [number, number];
+  /** Empty when the roll had no legal move. */
+  moves: BGStep[];
+}
+
 export interface BGTurnSnapshot {
   board: number[];
   bar: [number, number];
@@ -92,6 +100,14 @@ export interface BGState {
   lastRoll: BGLastRoll | null;
   lastMove: BGLastMove | null;
   lastGameResult: BGGameResult | null;
+  /** The last finished turn of this game. */
+  lastPlay: BGLastPlay | null;
+  /** Pips still to go for both, at the start of this game and after every turn. */
+  race: [number, number][];
+  /** Checkers each side has sent to the bar in this match. */
+  hits: [number, number];
+  /** Every finished game of the match. */
+  log: BGGameResult[];
   rollSeq: number;
   moveSeq: number;
   settings: BGSettings;

@@ -1,67 +1,62 @@
+import '@fontsource/el-messiri/latin-700.css';
+import '@fontsource/karla/latin-400.css';
+import '@fontsource/karla/latin-700.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
+import { SIDES } from './art';
 import { engine, parseSettings } from './engine';
+import { renderHero } from './hero';
+import { renderResults } from './results';
 import { DEFAULT_SETTINGS, type BGAction, type BGSettings, type BGState, type BGView, type MatchTarget } from './types';
 import { createUI } from './ui';
 
-/** Home-card icon: classic wooden backgammon board with triangles, ivory & crimson checkers, and dice. viewBox 0 0 100 100. */
+/** Home-card icon: a corner of the inlaid table. viewBox 0 0 100 100. */
 const icon = `
-  <rect x="10" y="12" width="80" height="76" rx="8" fill="#361e0f" stroke="#c99b49" stroke-width="3"/>
-  <rect x="16" y="18" width="68" height="64" rx="3" fill="#2a1a10"/>
-  <!-- Top triangles -->
-  <polygon points="16,18 26,18 21,46" fill="#e4cda4"/>
-  <polygon points="26,18 36,18 31,46" fill="#7b2919"/>
-  <polygon points="36,18 46,18 41,46" fill="#e4cda4"/>
-  <polygon points="54,18 64,18 59,46" fill="#7b2919"/>
-  <polygon points="64,18 74,18 69,46" fill="#e4cda4"/>
-  <polygon points="74,18 84,18 79,46" fill="#7b2919"/>
-  <!-- Bottom triangles -->
-  <polygon points="16,82 26,82 21,54" fill="#7b2919"/>
-  <polygon points="26,82 36,82 31,54" fill="#e4cda4"/>
-  <polygon points="36,82 46,82 41,54" fill="#7b2919"/>
-  <polygon points="54,82 64,82 59,54" fill="#e4cda4"/>
-  <polygon points="64,82 74,82 69,54" fill="#7b2919"/>
-  <polygon points="74,82 84,82 79,54" fill="#e4cda4"/>
-  <!-- Bar -->
-  <rect x="46" y="18" width="8" height="64" fill="#3f2414" stroke="#b5883c" stroke-width="1"/>
-  <!-- Checkers -->
-  <circle cx="21" cy="24" r="4.5" fill="#f6eedb" stroke="#7b6142" stroke-width="1.2"/>
-  <circle cx="21" cy="33" r="4.5" fill="#f6eedb" stroke="#7b6142" stroke-width="1.2"/>
-  <circle cx="79" cy="76" r="4.5" fill="#b32722" stroke="#54120f" stroke-width="1.2"/>
-  <circle cx="79" cy="67" r="4.5" fill="#b32722" stroke="#54120f" stroke-width="1.2"/>
-  <!-- Dice -->
-  <rect x="57" y="43" width="11" height="11" rx="2.5" fill="#fdfcf7" stroke="#1e293b" stroke-width="1"/>
-  <circle cx="62.5" cy="48.5" r="1.4" fill="#dc2626"/>
-  <rect x="70" y="45" width="11" height="11" rx="2.5" fill="#fdfcf7" stroke="#1e293b" stroke-width="1"/>
-  <circle cx="73" cy="48" r="1.2" fill="#1e293b"/>
-  <circle cx="78" cy="53" r="1.2" fill="#1e293b"/>`;
+  <rect x="8" y="8" width="84" height="84" rx="12" fill="#1d1311"/>
+  <rect x="14" y="14" width="72" height="72" rx="5" fill="#6a3624"/>
+  <path d="M14 14h18l-9 38zM50 14h18l-9 38zM32 86h18l-9-38zM68 86h18l-9-38z" fill="#1f6e74"/>
+  <path d="M32 14h18l-9 38zM68 14h18l-9 38zM14 86h18l-9-38zM50 86h18l-9-38z" fill="#d9c7a4"/>
+  <circle cx="23" cy="23" r="8.500" fill="#f7efdd" stroke="#6a4630" stroke-width="1.800"/><circle cx="23" cy="23" r="4.500" fill="none" stroke="#6a4630" stroke-width="1.500"/>
+  <circle cx="23" cy="40" r="8.500" fill="#f7efdd" stroke="#6a4630" stroke-width="1.800"/><circle cx="23" cy="40" r="4.500" fill="none" stroke="#6a4630" stroke-width="1.500"/>
+  <circle cx="77" cy="77" r="8.500" fill="#33201a" stroke="#e0a052" stroke-width="1.800"/><circle cx="77" cy="77" r="3.500" fill="#e0a052"/>
+  <circle cx="77" cy="60" r="8.500" fill="#33201a" stroke="#e0a052" stroke-width="1.800"/><circle cx="77" cy="60" r="3.500" fill="#e0a052"/>
+  <rect x="40" y="39" width="22" height="22" rx="5" fill="#e0a052" stroke="#1d1311" stroke-width="2" transform="rotate(-10 51 50)"/>
+  <g fill="#1d1311"><circle cx="45" cy="45" r="2.300"/><circle cx="51" cy="50" r="2.300"/><circle cx="57" cy="55" r="2.300"/></g>`;
 
 const game: GameDef<BGState, BGAction, BGView, BGSettings> = {
   id: 'backgammon',
   name: 'Backgammon',
-  blurb: 'Race your checkers home, hit blots, and master the doubling cube.',
+  blurb: 'Race your fifteen checkers home and off the board, and hit the stragglers on the way.',
   rules: [
-    'Opening roll decides who starts using both dice. On your turn, roll two dice and move checkers toward your home board (bottom-right).',
-    'Doubles grant four moves of that number. You must use both dice if possible — or the larger die if only one can be played.',
-    'Landing on a lone opponent checker (blot) sends it to the bar. Checkers on the bar must re-enter before any other move.',
-    'Once all 15 checkers are in your home board, bear them off with exact rolls or higher rolls from your farthest occupied point.',
-    'Win by bearing off all 15 checkers first: Gammon (2×) if the opponent has borne off none, Backgammon (3×) if they still have a checker on the bar or in your home board.',
-    'With the doubling cube enabled, offer a double before rolling; the opponent must take (doubling the stakes) or drop (forfeiting the game). Crawford rule applies in matches.',
+    'Your checkers move from point 24 down to your home, points 1 to 6 at the bottom right. Then you take them off the board.',
+    'Roll two dice and move one checker for each die, or the same checker with both. A double gives you four moves.',
+    'A point with two or more of the other side’s checkers is closed to you. A single checker can be hit: it goes to the bar in the middle.',
+    'A checker on the bar has to come back in on the far side before you can move anything else.',
+    'You must play both dice if you can, and the higher one if only one can be played.',
+    'When all your checkers are home you can take them off, with the exact number, or a higher one from your furthest point.',
+    'In a match, a win counts 1 point, 2 if the other side has none off (a gammon), and 3 if one is also still on the bar or in your home (a backgammon).',
+    'With the doubling cube you can offer to double the points before you roll. The other side plays on for double, or gives up the game. When someone needs just one more point, the next game has no doubling.',
   ],
   minPlayers: 2,
   maxPlayers: 2,
   hiddenInfo: false,
   order: 110,
-  seatColor: (seat) => (seat === 0 ? '#f0dfb8' : '#ef6456'),
+  seatColor: (seat) => SIDES[seat === 0 ? 0 : 1].main,
+  tips: [
+    'Ringed checkers can move. Tap or drag one to a lit point.',
+    'Your home is at the bottom right. Bring every checker there, then take them off.',
+    'Leave no checker alone where the other side can hit it.',
+  ],
   icon,
   settings: {
     defaults: DEFAULT_SETTINGS,
     parse: parseSettings,
     summary(s) {
       const parts = [s.match === 1 ? 'Single game' : `Match to ${s.match}`];
-      parts.push(s.cube ? 'Cube on' : 'No cube');
-      if (!s.autoEnd) parts.push('Manual end turn');
+      if (s.match > 1) parts.push(s.cube ? 'Doubling' : 'No doubling');
+      if (!s.autoEnd) parts.push('End turns yourself');
       return parts.join(' · ');
     },
     form(get, set, disabled) {
@@ -72,9 +67,9 @@ const game: GameDef<BGState, BGAction, BGView, BGSettings> = {
           'Match length',
           [
             { value: 1, text: 'Single', sub: '1 game' },
-            { value: 3, text: 'To 3', sub: '3 pts' },
-            { value: 5, text: 'To 5', sub: '5 pts' },
-            { value: 7, text: 'To 7', sub: '7 pts' },
+            { value: 3, text: 'To 3', sub: '3 points' },
+            { value: 5, text: 'To 5', sub: '5 points' },
+            { value: 7, text: 'To 7', sub: '7 points' },
           ],
           () => get().match,
           (match) => set({ ...get(), match }),
@@ -87,20 +82,23 @@ const game: GameDef<BGState, BGAction, BGView, BGSettings> = {
             'Doubling cube',
             () => get().cube,
             (cube) => set({ ...get(), cube }),
-            { disabled, hint: 'Allow doubling the stakes before rolling (Crawford rule in matches)' },
+            { disabled: disabled || get().match === 1, hint: 'Matches only: raise the points before you roll' },
           ),
           toggle(
-            'Auto-end turn',
+            'End turns by themselves',
             () => get().autoEnd,
             (autoEnd) => set({ ...get(), autoEnd }),
-            { disabled, hint: 'End your turn automatically as soon as all usable dice are played' },
+            { disabled, hint: 'Turn this off to check or undo your last move before it counts' },
           ),
         ),
       );
     },
   },
   engine,
+  botWorker: () => new Worker(new URL('./bot.worker.ts', import.meta.url), { type: 'module' }),
   createUI,
+  renderHero,
+  renderResults,
 };
 
 export default game;

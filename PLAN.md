@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders and Chinese Checkers done. Next: Backgammon (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders, Chinese Checkers and Backgammon done. Carrom runs in its own session and worktree. Next: Tycoon (ask first).
 
 | Game | State | Kit |
 |---|---|---|
@@ -113,6 +113,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Four in a Row | polished: "The pier booth" | none |
 | Snakes & Ladders | polished: "River to treetop" | none |
 | Chinese Checkers | polished: "The star atlas" | none |
+| Backgammon | polished: "The inlaid table" | none |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -148,6 +149,12 @@ Directions, families and order: `docs/art-direction.html`.
 - Chinese Checkers: a point with others still in it only counts as filled when more than half of it is yours; before, one marble could win a
   six-player game on turn 2. A seat with no move is skipped. Touch: a press snaps to the nearest usable hole (`REACH`), a magnifier shows it,
   and lifting makes the move. `best` (longest chain) and `counts` (moves) per seat are in the view.
+- Backgammon: the hard bot judges positions with a small net (`net.ts`, weights in the generated `net.data.ts`) trained by self-play:
+  `node tools/train-backgammon.mjs <minutes> [threads]` rewrites the weights. It looks at all 21 replies for its best few plays and beats the
+  normal bot in about 84% of single games. The old hard bot was no better than normal. Bot tests are in `tests/backgammon-bots.test.ts`.
+  No doubling in a single game: any win ends it. The view carries `lastPlay`, `race` (pips after each turn), `hits` and `log` (games).
+  The screen queues rolls, moves and game ends; a move with several dice is sent step by step. Timers due together can fire in either
+  order, so the end of one item must not overwrite what the next has already put on the table.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;

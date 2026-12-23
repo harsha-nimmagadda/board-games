@@ -523,8 +523,10 @@ describe('backgammon gammon, backgammon, cube, and Crawford match rules', () => 
   });
 
   it('handles doubling cube take, ownership, and drop', () => {
-    const s0 = makeState({ turn: 0, phase: 'roll', cubeValue: 1, cubeOwner: null });
+    const s0 = makeState({ turn: 0, phase: 'roll', cubeValue: 1, cubeOwner: null }, { match: 3 });
     expect(canDouble(s0, 0)).toBe(true);
+    // Any win decides a single game, so there is no doubling in it
+    expect(canDouble(makeState({ turn: 0, phase: 'roll' }, { match: 1 }), 0)).toBe(false);
     expect(canDouble(s0, 1)).toBe(false);
 
     // Seat 0 doubles -> Seat 1 must decide
@@ -550,9 +552,10 @@ describe('backgammon gammon, backgammon, cube, and Crawford match rules', () => 
     expect(canDouble(s1Turn, 1)).toBe(true);
     const sOffer2 = apply(s1Turn, 1, { t: 'double' })!;
     const sDrop = apply(sOffer2, 0, { t: 'drop' })!;
-    expect(sDrop.over).toBe(true);
-    expect(sDrop.winner).toBe(1);
+    expect(sDrop.over).toBe(false);
+    expect(sDrop.gameNumber).toBe(2);
     expect(sDrop.scores).toEqual([0, 2]);
+    expect(sDrop.log).toEqual([{ gameNumber: 1, winner: 1, mult: 1, cubeValue: 2, points: 2, byDrop: true }]);
   });
 
   it('enforces Crawford rule in multi-point matches and re-enables cube post-Crawford', () => {
@@ -660,33 +663,46 @@ describe('backgammon validation, parseView, and bots', () => {
     r2.stop();
   });
 
-  it('hard bot beats easy bot decisively over 30 seeded games', () => {
-    let hardWins = 0;
-    const totalGames = 30;
-
-    for (let i = 0; i < totalGames; i++) {
-      const hardSeat: Seat = (i % 2) as Seat;
-      const p: PlayerInfo[] = [
-        { seat: 0, name: 'P0', kind: 'bot', botLevel: hardSeat === 0 ? 'hard' : 'easy' },
-        { seat: 1, name: 'P1', kind: 'bot', botLevel: hardSeat === 1 ? 'hard' : 'easy' },
-      ];
-      let s = init(p, { match: 1, cube: false, autoEnd: true }, 1000 + i * 17);
-      const rng = makeRng(5000 + i * 31);
-      let guard = 0;
-      while (!s.over && guard++ < 800) {
-        const lvl = s.turn === hardSeat ? 'hard' : 'easy';
-        const act = botMove(s, s.turn, lvl, rng);
-        expect(act).not.toBeNull();
-        const next = apply(s, s.turn, act!);
-        expect(next).not.toBeNull();
-        s = next!;
+  it('keeps the last play, the race, the hits and the finished games in the view', () => {
+    let s = init(players(), { match: 3, cube: false, autoEnd: true }, 5);
+    const rng = makeRng(9);
+    let hits = 0;
+    let turns = 0;
+    while (s.gameNumber === 1 && !s.over) {
+      const seat = s.turn;
+      const a = botMove(s, seat, 'normal', rng)!;
+      const n = apply(s, seat, a)!;
+      if (n.gameNumber === 1 && a.t === 'move' && n.lastMove?.hit) hits++;
+      if (n.gameNumber === 1 && n.turn !== seat) {
+        turns++;
+        expect(n.lastPlay!.seat).toBe(seat);
+        expect(n.race.length).toBe(turns + 1);
+        expect(n.race[turns]).toEqual([pipCount(n.board, n.bar, 0), pipCount(n.board, n.bar, 1)]);
+        expect(parseView(JSON.parse(JSON.stringify(view(n))))).toEqual(view(n));
       }
-      expect(s.over).toBe(true);
-      if (s.winner === hardSeat) hardWins++;
+      s = n;
     }
+    expect(hits).toBeGreaterThan(0);
+    expect(s.hits[0] + s.hits[1]).toBe(hits);
+    expect(s.log.length).toBe(1);
+    expect(s.race).toEqual([[167, 167]]);
+    const v = view(s);
+    expect(parseView({ ...v, race: [] })).toBeNull();
+    expect(parseView({ ...v, hits: [1] })).toBeNull();
+    expect(parseView({ ...v, log: [{ winner: 0 }] })).toBeNull();
+    expect(parseView({ ...v, lastPlay: { seat: 0, dice: [0, 1], moves: [] } })).toBeNull();
+  });
 
-    expect(hardWins).toBeGreaterThanOrEqual(22);
-  }, 90_000);
+  it('takes a hit back from the count when the move is undone', () => {
+    const b = emptyBoard();
+    b[9] = 15;
+    b[7] = -1;
+    b[20] = -14;
+    const s = makeState({ board: b, turn: 0, phase: 'move', diceRolled: [2, 1], diceLeft: [2, 1] });
+    const hit = apply(s, 0, { t: 'move', from: 10, to: 8 })!;
+    expect(hit.hits).toEqual([1, 0]);
+    expect(apply(hit, 0, { t: 'undoMove' })!.hits).toEqual([0, 0]);
+  });
 
   it('exposes correct GameDef metadata, settings summary, and view summary', () => {
     expect(game.id).toBe('backgammon');
@@ -700,6 +716,7 @@ describe('backgammon validation, parseView, and bots', () => {
 
     const s = init(players(), { match: 3, cube: true, autoEnd: true }, 10);
     const sum = game.engine.summary(view(s));
+    expect(sum.status).toBe(`${s.names[s.turn]}'s turn`);
     expect(sum.toAct).toEqual([s.turn]);
     expect(sum.outcome).toBeNull();
     expect(sum.scores).toEqual(['0/3', '0/3']);

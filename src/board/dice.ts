@@ -8,6 +8,8 @@ import { roundRect, UI_FONT } from './render';
 export interface DieOpts {
   color?: string;
   pipColor?: string;
+  /** Shine along the top edge; dark dice want a fainter one. */
+  gloss?: string;
   borderColor?: string;
   /** Rotation in radians around the centre. */
   tilt?: number;
@@ -74,7 +76,7 @@ export function drawDie(
 
   // Subtle top bevel gleam
   roundRect(ctx, -half + s * 0.07, -half + s * 0.06, s * 0.86, s * 0.28, r * 0.65);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillStyle = o.gloss ?? 'rgba(255, 255, 255, 0.45)';
   ctx.fill();
 
   // Pips

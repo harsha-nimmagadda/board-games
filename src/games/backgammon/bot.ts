@@ -2,7 +2,8 @@
  * Backgammon AI bots:
  * - Easy: chooses a random legal complete play; conservative/naive cube behavior.
  * - Normal: 0-ply heuristic evaluation (pip count, blots with shot probability, points made, primes, home strength).
- * - Hard: 1-ply expectimax over all 21 opponent dice rolls (time-capped ~550 ms), plus equity/match-aware cube decisions.
+ * - Hard: a small neural net taught by self-play (`net.ts`), looking through all 21 answers of the other side;
+ *   plays, doubles and takes by its chance to win the match.
  */
 import type { BotLevel, Rng, Seat } from '../types';
 import {
@@ -11,6 +12,7 @@ import {
   isPlayComplete,
   pipCount,
 } from './engine';
+import { judge, type Odds } from './net';
 import type { BGAction, BGState, CompletePlay } from './types';
 
 // All 21 distinct dice rolls with their probability weights (out of 36).
@@ -245,64 +247,56 @@ function chooseNormalPlay(plays: CompletePlay[], seat: Seat): CompletePlay {
   return best;
 }
 
-function chooseHardPlay(plays: CompletePlay[], seat: Seat): CompletePlay {
+/** Chance to win the match when `a` points away against a side that is `b` points away. */
+function matchChance(a: number, b: number): number {
+  if (a <= 0) return 1;
+  if (b <= 0) return 0;
+  return Math.max(0.02, Math.min(0.98, 0.5 + (0.85 * (b - a)) / (a + b + 6)));
+}
+
+/** What these odds are worth to the player on roll, as a chance to win the match with the cube at `cube`. */
+function worth(s: BGState, roller: Seat, o: Odds, cube: number): number {
+  const a = s.targetScore - s.scores[roller]!;
+  const b = s.targetScore - s.scores[1 - roller]!;
+  return (
+    (o.win - o.gammon) * matchChance(a - cube, b) +
+    o.gammon * matchChance(a - 2 * cube, b) +
+    (1 - o.win - o.lostGammon) * matchChance(a, b - cube) +
+    o.lostGammon * matchChance(a, b - 2 * cube)
+  );
+}
+
+/** Looks at the best few plays through every roll the other side may answer with. */
+function chooseHardPlay(s: BGState, plays: CompletePlay[], seat: Seat): CompletePlay {
   if (plays.length === 1) return plays[0]!;
-
-  // Immediate win check
-  for (const p of plays) {
-    if (p.off[seat] === 15) return p;
-  }
-
-  // Pre-sort by 0-ply evaluation so the strongest candidates are checked first before the time cap.
-  const scored = plays.map((p) => ({
-    play: p,
-    eval0: evaluateBoard(p.board, p.bar, p.off, seat),
-  }));
-  scored.sort((a, b) => b.eval0 - a.eval0);
-
-  // In a pure race with no contact, opponent's reply is independent of our move, so 1-ply reduces to 0-ply.
-  if (!hasContact(scored[0]!.play.board, scored[0]!.play.bar) && scored.every((s) => !hasContact(s.play.board, s.play.bar))) {
-    return scored[0]!.play;
-  }
-
-  const maxCandidates = Math.min(scored.length, 10);
   const opp = 1 - seat;
-  const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const TIME_CAP_MS = 550;
+  const quick = plays.map((play) => ({ play, v: play.off[seat] === 15 ? 2 : 1 - worth(s, opp, judge(play.board, play.bar, play.off, opp), s.cubeValue) }));
+  quick.sort((a, b) => b.v - a.v);
+  const top = quick[0]!;
+  const close = quick.filter((q) => q.v > top.v - 0.06).slice(0, 6);
+  // Nothing to weigh up: a win, a clear best, or a game as good as decided
+  if (close.length === 1 || top.v > 0.985 || top.v < 0.015) return top.play;
 
-  let bestPlay = scored[0]!.play;
-  let bestExp = -Infinity;
-
-  for (let i = 0; i < maxCandidates; i++) {
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (i > 0 && nowMs - startMs > TIME_CAP_MS) break;
-
-    const cand = scored[i]!.play;
-    let expVal = 0;
-
+  let best = top.play;
+  let most = -Infinity;
+  for (const { play } of close) {
+    let sum = 0;
     for (const r of DICE_ROLLS) {
-      const oppDice = r.d1 === r.d2 ? [r.d1, r.d1, r.d1, r.d1] : [r.d1, r.d2];
-      const oppPlays = generateCompletePlays(cand.board, cand.bar, cand.off, opp, oppDice);
-      if (oppPlays.length === 0) {
-        expVal += r.weight * evaluateBoard(cand.board, cand.bar, cand.off, seat);
-      } else {
-        // Opponent chooses the reply that minimizes `seat`'s score
-        let minSeatScore = Infinity;
-        for (const op of oppPlays) {
-          const sc = evaluateBoard(op.board, op.bar, op.off, seat);
-          if (sc < minSeatScore) minSeatScore = sc;
-        }
-        expVal += r.weight * minSeatScore;
+      const dice = r.d1 === r.d2 ? [r.d1, r.d1, r.d1, r.d1] : [r.d1, r.d2];
+      const replies = generateCompletePlays(play.board, play.bar, play.off, opp, dice);
+      let least = replies.length ? Infinity : worth(s, seat, judge(play.board, play.bar, play.off, seat), s.cubeValue);
+      for (const q of replies) {
+        const v = q.off[opp] === 15 ? 0 : worth(s, seat, judge(q.board, q.bar, q.off, seat), s.cubeValue);
+        if (v < least) least = v;
       }
+      sum += r.weight * least;
     }
-
-    if (expVal > bestExp) {
-      bestExp = expVal;
-      bestPlay = cand;
+    if (sum > most) {
+      most = sum;
+      best = play;
     }
   }
-
-  return bestPlay;
+  return best;
 }
 
 function shouldDouble(s: BGState, seat: Seat, level: BotLevel): boolean {
@@ -315,25 +309,20 @@ function shouldDouble(s: BGState, seat: Seat, level: BotLevel): boolean {
     return true;
   }
 
-  const ev = evaluateBoard(s.board, s.bar, s.off, seat);
-  const contact = hasContact(s.board, s.bar);
-
   if (level === 'normal') {
+    const ev = evaluateBoard(s.board, s.bar, s.off, seat);
     return ev >= 16 && ev <= 42;
   }
 
-  // Hard cube logic
-  if (!contact) {
-    const myPips = pipCount(s.board, s.bar, seat);
-    const oppPips = pipCount(s.board, s.bar, opp);
-    // Classic Keith/race doubling window: ~8% to ~20% pip lead (or small lead when opponent has more checkers left)
-    const leadRatio = (oppPips - myPips) / Math.max(1, oppPips);
-    return leadRatio >= 0.085 && (leadRatio <= 0.24 || s.scores[seat]! + s.cubeValue >= s.targetScore);
-  }
-
-  // Contact game: double when clearly ahead, avoid doubling when too good for a gammon unless 1 cube away wins match
-  const tooGood = ev > 36 && s.scores[seat]! + s.cubeValue * 2 < s.targetScore;
-  return ev >= 13 && !tooGood;
+  // Hard: compare playing on as it is, playing on for double, and the other side giving up
+  const o = judge(s.board, s.bar, s.off, seat);
+  const a = s.targetScore - s.scores[seat]!;
+  const b = s.targetScore - s.scores[opp]!;
+  const now = worth(s, seat, o, s.cubeValue);
+  const taken = worth(s, seat, o, s.cubeValue * 2);
+  const dropped = matchChance(a - s.cubeValue, b);
+  if (a <= s.cubeValue || now > dropped || taken < now) return false; // the cube is no use, or a gammon is worth more
+  return o.win >= 0.7 || b <= s.cubeValue;
 }
 
 function shouldTake(s: BGState, seat: Seat, level: BotLevel, rng: Rng): boolean {
@@ -348,21 +337,11 @@ function shouldTake(s: BGState, seat: Seat, level: BotLevel, rng: Rng): boolean 
     return true;
   }
 
-  const ev = evaluateBoard(s.board, s.bar, s.off, seat);
-  const contact = hasContact(s.board, s.bar);
+  if (level === 'normal') return evaluateBoard(s.board, s.bar, s.off, seat) >= -18;
 
-  if (level === 'normal') {
-    return ev >= -18;
-  }
-
-  if (!contact) {
-    const myPips = pipCount(s.board, s.bar, seat);
-    const oppPips = pipCount(s.board, s.bar, opp);
-    const deficitRatio = (myPips - oppPips) / Math.max(1, myPips);
-    return deficitRatio <= 0.14;
-  }
-
-  return ev >= -16;
+  // The other side is on roll. Owning the cube is worth a little extra.
+  const o = judge(s.board, s.bar, s.off, opp);
+  return 1 - worth(s, opp, o, s.cubeValue * 2) + 0.02 >= 1 - matchChance(s.targetScore - s.scores[opp]! - s.cubeValue, s.targetScore - s.scores[seat]!);
 }
 
 export function botMove(s: BGState, seat: Seat, level: BotLevel, rng: Rng): BGAction | null {
@@ -392,7 +371,7 @@ export function botMove(s: BGState, seat: Seat, level: BotLevel, rng: Rng): BGAc
     } else if (level === 'normal') {
       chosen = chooseNormalPlay(plays, seat);
     } else {
-      chosen = chooseHardPlay(plays, seat);
+      chosen = chooseHardPlay(s, plays, seat);
     }
     const step = chosen.moves[0]!;
     return { t: 'move', from: step.from, to: step.to };

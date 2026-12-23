@@ -15,6 +15,7 @@ import {
   type BGAction,
   type BGGameResult,
   type BGLastMove,
+  type BGLastPlay,
   type BGSettings,
   type BGState,
   type BGStep,
@@ -25,6 +26,7 @@ import {
 } from './types';
 
 const MATCH_TARGETS: readonly MatchTarget[] = [1, 3, 5, 7];
+const RACE_MAX = 600;
 const CUBE_VALUES = [1, 2, 4, 8, 16, 32, 64] as const;
 
 export function parseSettings(x: unknown): BGSettings {
@@ -301,6 +303,18 @@ export function legalFirstSteps(
   return out;
 }
 
+/** One large odd weight per point and count, so a position sums to a number of its own. */
+const HASH = (() => {
+  const rng = makeRng(20240601);
+  return Array.from({ length: 28 }, () => rng.int(2 ** 30) * 2 ** 14 + rng.int(2 ** 14));
+})();
+
+function hashOf(board: readonly number[], bar: readonly [number, number], off: readonly [number, number]): number {
+  let x = bar[0] * HASH[24]! + bar[1] * HASH[25]! + off[0] * HASH[26]! + off[1] * HASH[27]!;
+  for (let i = 0; i < 24; i++) if (board[i]) x += board[i]! * HASH[i]!;
+  return x;
+}
+
 /**
  * Generate all unique resulting complete plays from `(board, bar, off, seat, diceLeft)`.
  * Used by bots to evaluate full turns directly.
@@ -316,7 +330,8 @@ export function generateCompletePlays(
 
   const isDoubles = diceLeft.length > 1 && diceLeft.every((d) => d === diceLeft[0]);
   const leaves: CompletePlay[] = [];
-  const visitedAtDepth = new Set<string>();
+  // What is left to roll differs only by its first die, so depth and that die complete the key
+  const visited = new Set<number>();
 
   const dfs = (
     curBoard: number[],
@@ -345,11 +360,9 @@ export function generateCompletePlays(
         const noff: [number, number] = [curOff[0], curOff[1]];
         applyStepMut(nb, nbar, noff, seat, step);
 
-        const stateKey = isDoubles
-          ? `${moves.length + 1}|${boardKey(nb, nbar, noff)}`
-          : `${moves.length + 1}|${diceKey(nextRem)}|${boardKey(nb, nbar, noff)}`;
-        if (visitedAtDepth.has(stateKey)) continue;
-        visitedAtDepth.add(stateKey);
+        const key = hashOf(nb, nbar, noff) * 8 + (isDoubles ? moves.length : (nextRem[0] ?? 0));
+        if (visited.has(key)) continue;
+        visited.add(key);
 
         dfs(nb, nbar, noff, nextRem, [...moves, step]);
       }
@@ -375,9 +388,9 @@ export function generateCompletePlays(
 
   // Deduplicate unique resulting boards only AFTER enforcing maxLen and larger-die rules
   const unique: CompletePlay[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   for (const p of valid) {
-    const k = boardKey(p.board, p.bar, p.off);
+    const k = hashOf(p.board, p.bar, p.off);
     if (!seen.has(k)) {
       seen.add(k);
       unique.push(p);
@@ -407,10 +420,11 @@ export function isPlayComplete(v: Pick<BGView, 'phase' | 'board' | 'bar' | 'off'
 }
 
 export function canDouble(
-  s: Pick<BGState, 'over' | 'phase' | 'turn' | 'settings' | 'isCrawford' | 'cubeValue' | 'cubeOwner'>,
+  s: Pick<BGState, 'over' | 'phase' | 'turn' | 'settings' | 'targetScore' | 'isCrawford' | 'cubeValue' | 'cubeOwner'>,
   seat: Seat,
 ): boolean {
-  if (s.over || !s.settings.cube || s.isCrawford) return false;
+  // In a single game any win is the whole match, so there is nothing to double
+  if (s.over || !s.settings.cube || s.targetScore === 1 || s.isCrawford) return false;
   if (s.phase !== 'roll' || s.turn !== seat) return false;
   if (s.cubeValue >= 64) return false;
   return s.cubeOwner === null || s.cubeOwner === seat;
@@ -450,6 +464,8 @@ function createNewGameState(
   rollSeq: number,
   moveSeq: number,
   lastGameResult: BGGameResult | null,
+  hits: [number, number] = [0, 0],
+  log: BGGameResult[] = [],
 ): BGState {
   const rng = makeRng(rngSeed);
   const setup = standardSetup();
@@ -486,11 +502,20 @@ function createNewGameState(
     },
     lastMove: null,
     lastGameResult,
+    lastPlay: null,
+    race: [[167, 167]],
+    hits,
+    log,
     rollSeq: nextRollSeq,
     moveSeq,
     settings,
     rng: rng.state(),
   };
+}
+
+/** What a finished turn adds: the play itself and a new point in the race. */
+function closeTurn(s: BGState, seat: Seat, dice: [number, number], moves: BGStep[], board: readonly number[], bar: readonly [number, number]): { lastPlay: BGLastPlay; race: [number, number][] } {
+  return { lastPlay: { seat, dice, moves }, race: [...s.race, [pipCount(board, bar, 0), pipCount(board, bar, 1)] as [number, number]].slice(-RACE_MAX) };
 }
 
 export function init(players: PlayerInfo[], st: BGSettings, seed: number): BGState {
@@ -509,6 +534,7 @@ function finishGame(
   off: [number, number],
   moveSeq: number,
   lastMove: BGLastMove | null,
+  extra: Partial<Pick<BGState, 'lastPlay' | 'race' | 'hits'>> = {},
 ): BGState {
   const points = s.cubeValue * mult;
   const scores: [number, number] = [s.scores[0], s.scores[1]];
@@ -523,9 +549,12 @@ function finishGame(
     byDrop,
   };
 
+  const log = [...s.log, lastGameResult];
   if (scores[winner] >= s.targetScore) {
     return {
       ...s,
+      ...extra,
+      log,
       board,
       bar,
       off,
@@ -562,6 +591,8 @@ function finishGame(
     s.rollSeq,
     moveSeq,
     lastGameResult,
+    extra.hits ?? s.hits,
+    log,
   );
 }
 
@@ -611,6 +642,7 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
       return {
         ...s,
         turn: 1 - seat,
+        ...closeTurn(s, seat, diceRolled, [], s.board, s.bar),
         phase: 'roll',
         diceRolled,
         diceLeft: [],
@@ -638,13 +670,16 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
   if (a.t === 'undoMove') {
     if (s.phase !== 'move' || s.turnHistory.length === 0) return null;
     const prev = s.turnHistory[s.turnHistory.length - 1]!;
+    const hits: [number, number] = [s.hits[0], s.hits[1]];
     const lastPlayed = s.turnMoves[s.turnMoves.length - 1];
     const moveSeq = s.moveSeq + 1;
     const lastMove: BGLastMove | null = lastPlayed
       ? { seat, from: lastPlayed.to, to: lastPlayed.from, hit: false, undo: true, seq: moveSeq }
       : null;
+    if (lastPlayed?.hit) hits[seat]!--;
     return {
       ...s,
+      hits,
       board: prev.board.slice(),
       bar: [prev.bar[0], prev.bar[1]],
       off: [prev.off[0], prev.off[1]],
@@ -662,6 +697,7 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
     if (legalFirstSteps(s.board, s.bar, s.off, seat, s.diceLeft).length > 0) return null;
     return {
       ...s,
+      ...closeTurn(s, seat, s.diceRolled, s.turnMoves, s.board, s.bar),
       turn: 1 - seat,
       phase: 'roll',
       diceLeft: [],
@@ -694,9 +730,13 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
     const moveSeq = s.moveSeq + 1;
     const lastMove: BGLastMove = { seat, from: match.from, to: match.to, hit: match.hit, seq: moveSeq };
 
+    const hits: [number, number] = [s.hits[0], s.hits[1]];
+    if (match.hit) hits[seat]!++;
+    const closed = closeTurn(s, seat, s.diceRolled, turnMoves, board, bar);
+
     if (off[seat] === 15) {
       const mult = gameMultiplier(board, bar, off, seat);
-      return finishGame(s, seat, mult, false, board, bar, off, moveSeq, lastMove);
+      return finishGame(s, seat, mult, false, board, bar, off, moveSeq, lastMove, { ...closed, hits });
     }
 
     const moreLegal = diceLeft.length > 0 && legalFirstSteps(board, bar, off, seat, diceLeft).length > 0;
@@ -706,6 +746,8 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
         board,
         bar,
         off,
+        ...closed,
+        hits,
         turn: 1 - seat,
         phase: 'roll',
         diceLeft: [],
@@ -721,6 +763,7 @@ export function apply(s: BGState, seat: Seat, a: BGAction): BGState | null {
       board,
       bar,
       off,
+      hits,
       diceLeft,
       turnMoves,
       turnHistory: [...s.turnHistory, snapshot],
@@ -775,6 +818,10 @@ export function view(s: BGState): BGView {
     lastRoll: s.lastRoll,
     lastMove: s.lastMove,
     lastGameResult: s.lastGameResult,
+    lastPlay: s.lastPlay,
+    race: s.race,
+    hits: s.hits,
+    log: s.log,
     rollSeq: s.rollSeq,
     moveSeq: s.moveSeq,
     settings: s.settings,
@@ -783,6 +830,12 @@ export function view(s: BGState): BGView {
 
 function isStep(x: unknown): x is BGStep {
   return isObj(x) && isInt(x.from, BAR, 24) && isInt(x.to, 1, OFF) && isInt(x.die, 1, 6) && typeof x.hit === 'boolean';
+}
+
+function isResult(x: unknown): x is BGGameResult {
+  if (!isObj(x) || !isInt(x.gameNumber, 1, 1000) || !isInt(x.points, 1, 1000)) return false;
+  if ((x.winner !== 0 && x.winner !== 1) || (x.mult !== 1 && x.mult !== 2 && x.mult !== 3)) return false;
+  return CUBE_VALUES.includes(x.cubeValue as (typeof CUBE_VALUES)[number]) && typeof x.byDrop === 'boolean';
 }
 
 export function parseView(x: unknown): BGView | null {
@@ -811,6 +864,10 @@ export function parseView(x: unknown): BGView | null {
     lastRoll,
     lastMove,
     lastGameResult,
+    lastPlay,
+    race,
+    hits,
+    log,
     rollSeq,
     moveSeq,
     settings,
@@ -873,86 +930,35 @@ export function parseView(x: unknown): BGView | null {
     if (lastMove.undo !== undefined && typeof lastMove.undo !== 'boolean') return null;
   }
 
-  if (lastGameResult !== null) {
-    if (!isObj(lastGameResult)) return null;
-    if (!isInt(lastGameResult.gameNumber, 1, 1000)) return null;
-    if (lastGameResult.winner !== 0 && lastGameResult.winner !== 1) return null;
-    if (lastGameResult.mult !== 1 && lastGameResult.mult !== 2 && lastGameResult.mult !== 3) return null;
-    if (!CUBE_VALUES.includes(lastGameResult.cubeValue as (typeof CUBE_VALUES)[number])) return null;
-    if (!isInt(lastGameResult.points, 1, 1000)) return null;
-    if (typeof lastGameResult.byDrop !== 'boolean') return null;
+  if (lastGameResult !== null && !isResult(lastGameResult)) return null;
+  if (!Array.isArray(log) || log.length > 20 || !log.every(isResult)) return null;
+  if (!isIntArray(hits, 2, 0, 1e6)) return null;
+  if (!Array.isArray(race) || race.length < 1 || race.length > RACE_MAX || !race.every((p) => isIntArray(p, 2, 0, 375))) return null;
+  if (lastPlay !== null) {
+    if (!isObj(lastPlay) || (lastPlay.seat !== 0 && lastPlay.seat !== 1)) return null;
+    if (!isIntArray(lastPlay.dice, 2, 1, 6)) return null;
+    if (!Array.isArray(lastPlay.moves) || lastPlay.moves.length > 4 || !lastPlay.moves.every(isStep)) return null;
   }
 
   return x as unknown as BGView;
 }
 
-const winWord = (mult: 1 | 2 | 3): string => (mult === 3 ? 'Backgammon' : mult === 2 ? 'Gammon' : 'Win');
+/** How a game ended, in words that need no backgammon knowledge. */
+export function howWon(r: BGGameResult): string {
+  if (r.byDrop) return 'The double was turned down';
+  if (r.mult === 3) return 'A backgammon: the other side was still far from home';
+  if (r.mult === 2) return 'A gammon: the other side had no checker off';
+  return 'All 15 checkers off first';
+}
 
 export function summary(v: BGView): ViewSummary {
-  const scores: (number | string)[] =
-    v.targetScore > 1 || v.over
-      ? [
-          v.targetScore > 1 ? `${v.scores[0]}/${v.targetScore}` : v.scores[0],
-          v.targetScore > 1 ? `${v.scores[1]}/${v.targetScore}` : v.scores[1],
-        ]
-      : [`${pipCount(v.board, v.bar, 0)} pips`, `${pipCount(v.board, v.bar, 1)} pips`];
-
-  const who = v.names[v.turn] ?? '?';
-
+  const scores: (number | string)[] = v.targetScore > 1 ? v.scores.map((p) => `${p}/${v.targetScore}`) : [0, 1].map((s) => `${pipCount(v.board, v.bar, s)} pips`);
   if (v.over && v.winner !== null) {
-    const winName = v.names[v.winner] ?? '?';
     const r = v.lastGameResult;
-    const detail = r
-      ? r.byDrop
-        ? `${winName} wins (cube dropped, +${r.points} pt${r.points === 1 ? '' : 's'})`
-        : `${winName} wins${r.mult > 1 ? ` a ${winWord(r.mult)}` : ''} (+${r.points} pt${r.points === 1 ? '' : 's'})`
-      : `${winName} wins`;
-    const scoreLine = v.targetScore > 1 ? ` · Match ${v.scores[0]}–${v.scores[1]}` : '';
-    return {
-      toAct: [],
-      scores,
-      status: `${detail}${scoreLine}`,
-      outcome: { winners: [v.winner], text: `${detail}${scoreLine}` },
-    };
+    const text = `${r ? howWon(r) : 'All 15 checkers off first'}${v.targetScore > 1 ? `. Match ${v.scores[v.winner]} to ${v.scores[1 - v.winner]}` : ''}`;
+    return { toAct: [], scores, status: `${v.names[v.winner] ?? '?'} won`, outcome: { winners: [v.winner], text } };
   }
-
-  let status: string;
-  if (v.phase === 'cubeOffer') {
-    const fromName = v.names[v.cubeOfferedBy ?? 0] ?? '?';
-    status = `${fromName} doubles to ${v.cubeValue * 2} · ${who} to take or drop`;
-  } else if (v.phase === 'roll') {
-    const prev = v.lastRoll;
-    if (prev && prev.noMoves && prev.seat !== v.turn) {
-      const oppName = v.names[prev.seat] ?? '?';
-      status = `${oppName} rolled ${prev.dice[0]}-${prev.dice[1]} · no moves · ${who} to roll`;
-    } else if (v.lastGameResult && v.turnMoves.length === 0 && v.moveSeq === 0) {
-      const lr = v.lastGameResult;
-      const wName = v.names[lr.winner] ?? '?';
-      status = `Game ${lr.gameNumber}: ${wName} +${lr.points} · ${who} to roll`;
-    } else {
-      status = `${who} to roll${v.isCrawford ? ' (Crawford)' : ''}`;
-    }
-  } else {
-    // phase === 'move'
-    const [d0, d1] = v.diceRolled;
-    if (v.lastRoll?.opening && v.turnMoves.length === 0) {
-      status = `Opening roll ${d0}-${d1} · ${who} starts`;
-    } else if (isPlayComplete(v)) {
-      status = v.lastRoll?.noMoves
-        ? `${who} rolled ${d0}-${d1} · no legal moves`
-        : `${who} · play complete`;
-    } else {
-      const diceStr = v.diceLeft.join('-');
-      status = `${who} rolled ${d0}-${d1} · move (${diceStr})`;
-    }
-  }
-
-  return {
-    toAct: [v.turn],
-    scores,
-    status,
-    outcome: null,
-  };
+  return { toAct: [v.turn], scores, status: `${v.names[v.turn] ?? '?'}'s turn`, outcome: null };
 }
 
 export const engine: GameEngine<BGState, BGAction, BGView, BGSettings> = {
@@ -963,5 +969,5 @@ export const engine: GameEngine<BGState, BGAction, BGView, BGSettings> = {
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 500,
+  botDelayMs: 700,
 };

@@ -1,0 +1,111 @@
+/* Backgammon: "The inlaid table". Everything is scoped to this game. */
+html[data-game="backgammon"] {
+  --bg: #164f54; --panel: #f3ead6; --panel-2: #fffaee; --input-bg: #fffaee;
+  --border: #9a744f; --border-soft: rgba(74, 35, 24, .25);
+  --text: #2a1a14; --dim: #654f42; --accent: #1b6167; --accent-ink: #fffaee; --danger: #a3371f;
+  --font: Karla, system-ui, sans-serif; --font-display: "El Messiri", Georgia, serif;
+  color-scheme: light; background: #164f54;
+}
+html[data-game="backgammon"] body { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56'%3E%3Cg fill='none' stroke='%23efe6d2' stroke-opacity='.13' stroke-width='1.2'%3E%3Cpath d='M28 8l6 14 14 6-14 6-6 14-6-14-14-6 14-6z'/%3E%3Cpath d='M0-6L6 0 0 6-6 0zM56-6l6 6-6 6-6-6zM0 50l6 6-6 6-6-6zM56 50l6 6-6 6-6-6z'/%3E%3C/g%3E%3C/svg%3E"), #164f54; color: #2a1a14; }
+html[data-game="backgammon"] :is(h1, h2, h3, .modal-title) { font-family: "El Messiri", serif; font-weight: 700; }
+html[data-game="backgammon"] ::placeholder { color: #7b675a; }
+html[data-game="backgammon"] .mbar { background: #1d1311; border-bottom: 3px solid #e0a052; }
+html[data-game="backgammon"] .mbar-title h2 { color: #f3ead6; line-height: 1.2; padding-top: 2px; }
+html[data-game="backgammon"] .mbar-status { color: #cdbca6; }
+html[data-game="backgammon"] .mbar-status.my-turn { color: #ffc77d; animation: none; }
+html[data-game="backgammon"] :is(.btn, .icon-btn, .modal-close, .it-btn) { border: 2px solid #4a2318; border-radius: 8px; background: #fffaee; color: #2a1a14; font-weight: 700; box-shadow: none; }
+html[data-game="backgammon"] :is(.btn, .icon-btn, .modal-close, .it-btn):hover:not(:disabled) { background: #fbe9c6; }
+html[data-game="backgammon"] :is(.btn.primary, .it-btn.main) { background: #e0a052; color: #1d1311; }
+html[data-game="backgammon"] :is(.btn.primary, .it-btn.main):hover:not(:disabled) { background: #efb469; }
+html[data-game="backgammon"] :is(.btn small, .btn span) { color: inherit; }
+html[data-game="backgammon"] :is(.btn, .icon-btn, .modal-close, .it-btn):focus-visible { outline: 3px solid #ffd98f; outline-offset: 2px; }
+html[data-game="backgammon"] .mbar .icon-btn { background: #3d251c; border-color: #8a5c38; color: #f3ead6; }
+html[data-game="backgammon"] :is(.panel, .modal, .tips) { background: #f3ead6; border: 3px solid #4a2318; border-radius: 10px; color: #2a1a14; box-shadow: inset 0 0 0 2px #e0a052, 0 10px 28px rgba(10, 5, 3, .5); }
+html[data-game="backgammon"] .seg.on { background: #1b6167; color: #fffaee; }
+html[data-game="backgammon"] .seg.on * { color: #fffaee; }
+html[data-game="backgammon"] .howto :is(h3, .rules, .rules *) { color: #f7efdd; }
+
+.it-checker { flex: none; display: block; width: 30px; height: 30px; }
+
+/* start screen */
+.it-hero { position: relative; width: 100%; box-sizing: border-box; height: clamp(190px, 53vw, 250px); overflow: hidden; border: 3px solid #1d1311; border-radius: 10px; box-shadow: inset 0 0 0 2px #e0a052; display: grid; place-items: center; text-align: center; }
+.it-hero-art { position: absolute; inset: 0; }
+.it-hero-art svg { width: 100%; height: 50%; display: block; }
+.it-plate { position: relative; padding: 8px 18px 9px; border: 2px solid #e0a052; border-radius: 6px; background: #1d1311; color: #f7efdd; }
+.it-hero-title { margin: 0; font: 700 clamp(2.1rem, 10.6vw, 3.3rem)/1.15 "El Messiri", serif; }
+.it-hero-sub { margin: 0; color: #ffc77d; text-wrap: balance; }
+
+/* match */
+.it { position: relative; flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: grid; gap: 5px; padding: 6px 4px; grid-template: 'cards' auto 'board' minmax(0, 1fr) 'foot' auto / minmax(0, 1fr); }
+.it-cards { grid-area: cards; display: grid; gap: 5px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.it-card { min-width: 0; display: flex; align-items: center; gap: 7px; padding: 3px 8px 3px 5px; border: 2px solid #1d1311; border-radius: 8px; background: #f3ead6; box-sizing: border-box; }
+.it-who { flex: 1; min-width: 0; line-height: 1.15; }
+.it-who span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-name { font-weight: 700; }
+.it-pips { font-size: .88rem; color: #654f42; }
+.it-points { font: 700 1.7rem/1 "El Messiri", serif; }
+.it-points:empty { display: none; }
+.it-card.active { background: #e0a052; box-shadow: 0 0 0 2px #fff3d6; }
+.it-card.active .it-pips { color: #2a1a14; }
+.it-board { grid-area: board; position: relative; display: flex; min-width: 0; min-height: 0; }
+.it-foot { grid-area: foot; display: grid; gap: 6px; }
+.it-story { min-height: 44px; margin: 0; padding: 3px 11px; box-sizing: border-box; display: flex; align-items: center; border-radius: 8px; background: rgba(29, 19, 17, .9); color: #f7efdd; line-height: 1.2; }
+.it-acts { display: flex; gap: 6px; }
+.it-btn { flex: 1 1 0; min-width: 0; height: 48px; padding: 0 8px; font: 700 1.05rem/1.1 Karla, sans-serif; cursor: pointer; }
+.it-btn.it-turn { flex: none; width: 48px; padding: 0; display: grid; place-items: center; }
+.it-btn.it-turn[hidden] { display: none; }
+html[data-game="backgammon"] .it-btn:disabled { background: #cbbda6; color: #5a483c; cursor: default; }
+.it-news { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(300px, 88%); box-sizing: border-box; padding: 12px 16px; border: 3px solid #1d1311; border-radius: 10px; background: #f3ead6; box-shadow: inset 0 0 0 2px #e0a052, 0 8px 24px rgba(10, 5, 3, .6); text-align: center; }
+.it-news[hidden] { display: none; }
+.it-news h3 { margin: 0 0 2px; font-size: 1.45rem; line-height: 1.2; }
+.it-news p { margin: 3px 0; line-height: 1.25; }
+.it-news .it-plus { font-weight: 700; font-size: 1.15rem; color: #8f3a1c; }
+.it-news .it-note { font-size: .92rem; color: #654f42; }
+html[data-game]:has(.it) .strip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (orientation: landscape) and (min-width: 560px) {
+  .it { grid-template: 'board cards' auto 'board foot' auto 'board .' minmax(0, 1fr) / minmax(0, calc((100dvh - 62px) * 1.62)) clamp(200px, 29vw, 330px); justify-content: center; column-gap: 12px; row-gap: 9px; }
+  .it-cards { grid-template-columns: minmax(0, 1fr); }
+  .it-story { min-height: 62px; }
+}
+@media (min-width: 900px) and (min-height: 560px) {
+  .it { padding: 12px; }
+  .it-card { padding: 8px 14px 8px 10px; gap: 12px; }
+  .it-card .it-checker { width: 42px; height: 42px; }
+  .it-name { font-size: 1.2rem; }
+  .it-pips { font-size: 1rem; }
+  .it-points { font-size: 2.3rem; }
+  .it-story { min-height: 84px; font-size: 1.1rem; }
+  .it-btn { height: 56px; font-size: 1.15rem; }
+}
+@media (orientation: landscape) and (max-height: 430px) { .it { padding: 4px 6px; row-gap: 6px; } .it-btn { padding: 0 4px; font-size: .98rem; } .it-card { padding-block: 1px; } }
+html[data-game="backgammon"] .turn-banner { padding: 7px 24px 4px; font: 700 1.7rem/1.25 "El Messiri", serif; border: 3px solid #1d1311; border-radius: 8px; background: #f3ead6; color: #2a1a14; box-shadow: inset 0 0 0 2px #e0a052, 0 6px 18px rgba(10, 5, 3, .5); }
+@media (orientation: portrait) { html[data-game="backgammon"] .turn-banner { top: auto; bottom: 124px; translate: 0 50%; padding: 3px 18px 1px; font-size: 1.25rem; border-width: 2px; } html[data-game="backgammon"] .tips { bottom: 118px; } }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="backgammon"] .tips { left: 36%; } html[data-game="backgammon"] .turn-banner { left: 84%; top: 86%; font-size: 1.35rem; } }
+
+/* results */
+html[data-game="backgammon"] .modal.results { width: min(640px, calc(100% - 10px)); }
+.it-res { display: grid; grid-template-columns: 1fr 1.15fr; gap: 16px; align-items: start; }
+.it-side { display: flex; align-items: center; gap: 8px; padding: 3px 10px 3px 5px; border-radius: 6px; }
+.it-side span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+.it-side b { font: 700 1.7rem/1.1 "El Messiri", serif; }
+.it-side.won { background: #e0a052; }
+.it-games { list-style: none; margin: 6px 0 0; padding: 5px 3px 0; border-top: 1.5px solid #b99a76; }
+.it-games li { display: flex; justify-content: space-between; gap: 8px; line-height: 1.35; font-size: .95rem; }
+.it-games span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-race > p { margin: 0 0 3px; font-weight: 700; }
+.it-chart { display: block; width: 100%; box-sizing: border-box; border: 2px solid #1d1311; border-radius: 6px; background: #4a2318; }
+.it-race dl { margin: 5px 0 0; }
+.it-race dl div { display: flex; justify-content: space-between; gap: 10px; line-height: 1.35; }
+.it-race dt { min-width: 0; color: #654f42; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-race dd { flex: none; margin: 0; font-weight: 700; }
+@media (max-width: 559px) { .it-res { grid-template-columns: minmax(0, 1fr); gap: 9px; } }
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .it-hero { height: 150px; }
+  html[data-game="backgammon"] .modal.results .modal-head { padding: 6px 16px 3px; }
+  html[data-game="backgammon"] .modal.results .modal-body { padding: 0 16px 6px; }
+  html[data-game="backgammon"] .modal.results .modal-foot { padding: 7px 16px 11px; }
+  .it-chart { height: 68px; }
+  .it-side b { font-size: 1.35rem; }
+}
