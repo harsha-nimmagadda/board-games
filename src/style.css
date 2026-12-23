@@ -499,3 +499,6 @@ table.results tr.me td { background: rgba(232, 182, 76, .12); }
 .tips-text { margin: 0 0 8px; line-height: 1.4; }
 .tips-row { display: flex; align-items: center; justify-content: space-between; }
 .tips-count { color: var(--dim); font-size: .85rem; }
+
+/* Play buttons side by side when there is room. */
+@media (min-width: 600px) { .gamepage-body > .menu { max-width: none; width: 100%; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }

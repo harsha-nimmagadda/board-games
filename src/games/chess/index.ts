@@ -1,3 +1,11 @@
+import '@fontsource/bodoni-moda/latin-700.css';
+import '@fontsource/bodoni-moda/latin-800.css';
+import '@fontsource/libre-franklin/latin-500.css';
+import '@fontsource/libre-franklin/latin-600.css';
+import '@fontsource/libre-franklin/latin-700.css';
+import '@fontsource/kalam/latin-400.css';
+import '@fontsource/kalam/latin-700.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
@@ -11,6 +19,8 @@ import {
   type ChessView,
 } from './engine';
 import type { BotColorSetting, ClockSetting } from './types';
+import { renderHero } from './hero';
+import { renderResults } from './results';
 import { createUI } from './ui';
 
 /** Home-card icon: maple/walnut inlaid board with ivory knight & ebony crown. viewBox 0 0 100 100. */
@@ -71,7 +81,7 @@ const game: GameDef<ChessState, ChessAction, ChessView, ChessSettings> = {
           { disabled },
         ),
         segmented<BotColorSetting>(
-          'Your color vs bot',
+          'Your colour against a bot',
           [
             { value: 'random', text: 'Random', sub: 'Fair coin' },
             { value: 'white', text: 'White', sub: 'First move' },
@@ -100,8 +110,16 @@ const game: GameDef<ChessState, ChessAction, ChessView, ChessSettings> = {
       );
     },
   },
+  tips: [
+    'Tap a piece, then tap where it should go. You can also drag it.',
+    'Dots are free squares. Rings are pieces you can take.',
+    'Your moves are written on the score sheet. Playing a bot? Undo takes back your last move.',
+  ],
   engine,
   createUI,
+  renderHero,
+  renderResults,
+  botWorker: () => new Worker(new URL('./bot.worker.ts', import.meta.url), { type: 'module' }),
 };
 
 export default game;

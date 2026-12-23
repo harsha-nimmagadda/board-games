@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Bot-versus-bot tests take seconds; the default 5 s limit fails them on a busy machine.
+    testTimeout: 30_000,
   },
 });

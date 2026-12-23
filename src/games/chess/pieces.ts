@@ -237,13 +237,13 @@ function renderSprite(piece: number, pxSize: number): HTMLCanvasElement {
   // Main fill gradient
   const grad = g.createLinearGradient(25, 16, 75, 88);
   if (isWhite) {
-    grad.addColorStop(0, '#fffcf2');
-    grad.addColorStop(0.55, '#f4e8cd');
-    grad.addColorStop(1, '#dac69e');
+    grad.addColorStop(0, '#fffdf6');
+    grad.addColorStop(0.55, '#f7eeda');
+    grad.addColorStop(1, '#e0cfa9');
   } else {
-    grad.addColorStop(0, '#463c35');
-    grad.addColorStop(0.5, '#251f1b');
-    grad.addColorStop(1, '#120e0c');
+    grad.addColorStop(0, '#33443d');
+    grad.addColorStop(0.5, '#1a2823');
+    grad.addColorStop(1, '#0d1512');
   }
 
   tracePieceBody(g, pt);
@@ -253,10 +253,10 @@ function renderSprite(piece: number, pxSize: number): HTMLCanvasElement {
   g.lineWidth = 3.2;
   g.lineJoin = 'round';
   g.lineCap = 'round';
-  g.strokeStyle = isWhite ? '#2b1d14' : '#e6d8be';
+  g.strokeStyle = isWhite ? '#14201c' : '#d9b665';
   g.stroke();
 
-  drawPieceDetails(g, pt, isWhite ? '#3a271b' : '#d5c5a8');
+  drawPieceDetails(g, pt, isWhite ? '#14201c' : '#d9b665');
 
   return c;
 }

@@ -1,0 +1,96 @@
+/* Chess: "The 1962 congress". Everything is scoped to this game. */
+html[data-game="chess"] {
+  --bg: #cfc9b2; --panel: #f7f1e1; --panel-2: #fffaf0; --input-bg: #fffaf0;
+  --border: #14201c; --border-soft: rgba(20, 32, 28, .22);
+  --text: #14201c; --dim: #4c5a52; --accent: #1f4a3d; --accent-ink: #f3ead6; --danger: #a8322a;
+  --font: 'Libre Franklin', system-ui, sans-serif; --font-display: 'Bodoni Moda', Georgia, serif; --ch-ink: #1f3f8a;
+  color-scheme: light; background: #cfc9b2;
+}
+html[data-game="chess"] body { background: #cfc9b2 linear-gradient(#d9d3bd, #c4bea6) fixed; color: var(--text); }
+html[data-game="chess"] :is(h1, h2, h3, .modal-title) { letter-spacing: 0; }
+html[data-game="chess"] select option { background: #fffaf0; }
+html[data-game="chess"] ::placeholder { color: #6b776f; }
+html[data-game="chess"] .mbar { background: #1f4a3d; color: #f3ead6; border-bottom: 2px solid #c9a24b; }
+html[data-game="chess"] .mbar-title h2 { color: #f3ead6; }
+html[data-game="chess"] .mbar-status { color: #d8dccb; }
+html[data-game="chess"] .mbar-status.my-turn { color: #f0cf7e; animation: none; }
+html[data-game="chess"] :is(.btn, .icon-btn, .modal-close) { border: 1.5px solid #14201c; border-radius: 3px; background: #fffaf0; color: #14201c; box-shadow: none; }
+html[data-game="chess"] :is(.btn, .icon-btn):hover:not(:disabled) { background: #efe6cd; border-color: #14201c; }
+html[data-game="chess"] .btn.primary { background: #1f4a3d; color: #f3ead6; }
+html[data-game="chess"] .btn.primary:hover:not(:disabled) { background: #2a5f4e; }
+html[data-game="chess"] .btn.danger { color: #a8322a; border-color: #a8322a; }
+html[data-game="chess"] .btn.danger.primary { background: #a8322a; color: #fff; }
+html[data-game="chess"] .mbar .icon-btn { background: transparent; border-color: #c9a24b; color: #f3ead6; }
+html[data-game="chess"] :is(.panel, .modal, .tips) { background: #f7f1e1; border: 1.5px solid #14201c; border-radius: 4px; color: #14201c; }
+html[data-game="chess"] .howto { padding: 0 4px; }
+html[data-game="chess"] :is(.seg button, .segmented button) { border-radius: 3px; }
+
+/* start screen */
+.ch-hero { width: 100%; display: flex; align-items: stretch; justify-content: space-between; gap: 14px; padding: 18px; background: #1f4a3d; color: #f3ead6; border: 1.5px solid #14201c; outline: 1px solid #c9a24b; outline-offset: -7px; }
+.ch-hero-text { display: flex; flex-direction: column; min-width: 0; }
+.ch-hero-title { margin: 0; font: 800 clamp(2.6rem, 14vw, 4.6rem)/.95 'Bodoni Moda', Georgia, serif; }
+.ch-hero-sub { margin: 10px 0 12px; line-height: 1.35; font-size: .95rem; }
+.ch-hero-clock { margin-top: auto; width: 96px; }
+.ch-hero-clock svg { display: block; width: 100%; }
+.ch-hero .ch-position { flex: none; align-self: center; border: 3px solid #14201c; box-sizing: content-box; }
+@media (max-width: 420px) { .ch-hero { padding: 16px 14px; gap: 10px; } .ch-hero-title { font-size: 2.5rem; } .ch-hero .ch-position { width: 144px !important; height: 144px !important; } .ch-hero-clock { width: 78px; } }
+
+/* match */
+html[data-game="chess"] .duel-card { background: #fffaf0; border: 1.5px solid rgba(20, 32, 28, .35); border-radius: 3px; }
+html[data-game="chess"] .duel-card.active { border-color: #14201c; box-shadow: inset 5px 0 0 #c9a24b; padding-left: 13px; }
+html[data-game="chess"] .duel-side { color: #4c5a52; }
+html[data-game="chess"] .duel-card.active .duel-side { color: #14201c; font-weight: 600; }
+html[data-game="chess"] .duel-lead { color: #1f4a3d; }
+html[data-game="chess"] .duel-clock { padding: 4px 9px; border-radius: 3px; background: #14201c; color: #f0cf7e; font-size: 1.05rem; }
+html[data-game="chess"] .duel-clock.low { background: #a8322a; color: #fff; }
+html[data-game="chess"] .duel-sheet { background: #fffaf0; color: var(--ch-ink); font-family: 'Kalam', cursive; border-block: 1px solid rgba(20, 32, 28, .3); }
+html[data-game="chess"] .ch-row { display: inline-flex; gap: 7px; }
+html[data-game="chess"] .ch-row i { font: 500 .78rem/1.9 'Libre Franklin', sans-serif; color: #4c5a52; }
+html[data-game="chess"] .ch-row .now { background: rgba(201, 162, 75, .42); border-radius: 3px; padding: 0 4px; }
+html[data-game="chess"] .ch-empty { color: #4c5a52; font-family: 'Libre Franklin', sans-serif; font-size: .88rem; }
+html[data-game="chess"] .board-bar { background: none !important; padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
+@media (orientation: landscape) and (min-width: 560px) {
+  html[data-game="chess"] .duel-sheet { border: 1.5px solid rgba(20, 32, 28, .35); padding: 4px 12px; background: #fffaf0 repeating-linear-gradient(transparent 0 26px, rgba(20, 32, 28, .16) 26px 27px); background-attachment: local; }
+  html[data-game="chess"] .ch-row { display: grid; grid-template-columns: 2.2em 1fr 1fr; height: 27px; line-height: 27px; }
+  html[data-game="chess"] .ch-row .now { justify-self: start; }
+}
+html[data-game="chess"] .turn-banner { top: 6px; padding: 5px 18px; font-size: 1.15rem; border: 1.5px solid #14201c; border-radius: 3px; background: #c9a24b; color: #14201c; box-shadow: 0 3px 0 rgba(20, 32, 28, .35); transform: translate(-50%, 0); animation-name: ch-banner; }
+@keyframes ch-banner { 0% { opacity: 0; transform: translate(-50%, -110%); } 14%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 0); } }
+
+/* tips: over the empty middle of the board, or over the score sheet when that is beside it */
+html[data-game="chess"] .tips { bottom: auto; top: calc(50% - 30px); translate: 0 -50%; }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="chess"] .tips { left: auto; right: 12px; transform: none; width: clamp(240px, 28vw, 320px); } }
+
+/* results */
+html[data-game="chess"] .modal.results { width: min(480px, 100%); }
+.ch-res { margin-top: 10px; background: #fffaf0; border: 1px solid rgba(20, 32, 28, .4); padding: 12px; }
+.ch-res-head { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: baseline; }
+.ch-res-head strong { font: 700 1.5rem 'Bodoni Moda', Georgia, serif; white-space: nowrap; }
+.ch-ink { font: 700 1.1rem 'Kalam', cursive; color: #1f3f8a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid rgba(20, 32, 28, .4); }
+.ch-res-head .ch-ink:last-child { text-align: right; }
+.ch-res-sides { display: flex; justify-content: space-between; font-size: .78rem; color: #4c5a52; margin: 2px 0 10px; }
+.ch-res-body { display: flex; gap: 12px; }
+.ch-res-body .ch-position { flex: none; }
+.ch-res-moves { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 2.1em; height: 176px; overflow-y: auto; font: 500 .8rem 'Libre Franklin', sans-serif; color: #4c5a52; }
+.ch-res-moves li { line-height: 22px; border-bottom: 1px solid rgba(20, 32, 28, .14); }
+.ch-res-moves b { display: inline-block; width: 50%; font: 400 .95rem 'Kalam', cursive; line-height: 22px; color: #1f3f8a; vertical-align: top; }
+.ch-res-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: .92rem; }
+@media (max-width: 400px) { .ch-res-body .ch-position { width: 144px !important; height: 144px !important; } .ch-res-moves { height: 144px; } }
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .ch-hero { padding: 14px 18px; }
+  .ch-hero .ch-position { width: 118px !important; height: 118px !important; }
+  .ch-hero-title { font-size: 2.6rem; }
+  .ch-hero-sub { margin: 6px 0; }
+  .ch-hero-clock { display: none; }
+  html[data-game="chess"] .modal.results { width: min(620px, 100%); }
+  html[data-game="chess"] .modal.results .modal-head { padding: 8px 14px 2px; }
+  html[data-game="chess"] .modal.results .modal-body { padding: 4px 14px 8px; }
+  html[data-game="chess"] .modal.results .modal-foot { padding: 8px 14px; }
+  .ch-res { margin-top: 4px; padding: 8px; }
+  .ch-res-sides, .ch-res-facts { display: none; }
+  .ch-res-body { margin-top: 8px; }
+  .ch-res-body .ch-position { width: 104px !important; height: 104px !important; }
+  .ch-res-moves { height: 104px; }
+}

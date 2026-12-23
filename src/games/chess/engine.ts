@@ -697,7 +697,8 @@ export function summary(v: ChessView): ViewSummary {
     status: text,
     outcome: {
       winners: v.winner !== null ? [v.winner] : [],
-      text,
+      // The results title already names the winner.
+      text: winName && text.startsWith(winName) ? text.replace(`${winName} wins b`, 'B').replace(`${winName} wins o`, 'O') : text,
     },
   };
 }

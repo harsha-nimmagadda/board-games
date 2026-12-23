@@ -136,6 +136,13 @@ export class Motion {
     };
   }
 
+  /** Forget every position, so the next frame draws everything in place (board resized or turned). */
+  clear(): void {
+    this.tracks.clear();
+    this.origins.clear();
+    this.until = 0;
+  }
+
   /** True while something is still moving: keep the canvas animating. */
   busy(now: number): boolean {
     return now < this.until;

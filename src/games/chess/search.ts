@@ -408,6 +408,17 @@ export function evaluate(pos: Position): number {
     }
   }
 
+  // Won endgame without enemy pawns: push the lone king to the edge and bring ours closer, or the game drifts to a draw.
+  if (phase <= 10) {
+    const lead = eg > 350 && bPawnFileMask === 0 ? 1 : eg < -350 && wPawnFileMask === 0 ? -1 : 0;
+    if (lead !== 0) {
+      const lone = lead > 0 ? bk : wk;
+      const edge = Math.max(3 - (lone & 7), (lone & 7) - 4) + Math.max(3 - (lone >> 3), (lone >> 3) - 4);
+      const gap = Math.max(Math.abs(wkf - bkf), Math.abs(wkr - bkr));
+      eg += lead * (edge * 14 + (7 - gap) * 8);
+    }
+  }
+
   // Tempo bonus
   if (pos.turn === 0) {
     mg += 10;
@@ -424,7 +435,7 @@ export function evaluate(pos: Position): number {
 
 // ---- Transposition Table ---------------------------------------------------------------------
 
-const TT_BITS = 16;
+const TT_BITS = 18;
 const TT_SIZE = 1 << TT_BITS;
 const TT_MASK = TT_SIZE - 1;
 const TT_EXACT = 1;

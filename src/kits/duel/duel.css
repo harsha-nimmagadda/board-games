@@ -1,0 +1,36 @@
+/* Duel kit layout (Chess, Checkers): two player cards, a square board, a move sheet and an action bar.
+   Structure only; each game's theme.css gives it its look. */
+.duel {
+  flex: 1; min-height: 0; width: 100%; display: grid;
+  grid-template: 'top' auto 'board' minmax(0, 1fr) 'bottom' auto 'sheet' auto 'bar' auto / minmax(0, 1fr);
+}
+.duel-board { grid-area: board; display: flex; min-width: 0; min-height: 0; }
+.duel-card { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 44px; margin: 4px 8px; padding: 3px 8px; }
+.duel-card.top { grid-area: top; }
+.duel-card.bottom { grid-area: bottom; }
+.duel-mark { flex: none; width: 34px; height: 34px; }
+.duel-who { flex: 0 1 auto; min-width: 56px; display: flex; flex-direction: column; line-height: 1.2; }
+.duel-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.duel-side { font-size: .78rem; white-space: nowrap; }
+.duel-caps { flex: 1 1 0; min-width: 0; height: 24px; }
+.duel-lead { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.duel-lead:empty { display: none; }
+.duel-clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; }
+.duel-sheet { grid-area: sheet; min-width: 0; display: flex; gap: 12px; align-items: center; overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; min-height: 30px; padding: 2px 12px; }
+.duel-bar { grid-area: bar; min-width: 0; }
+.duel-bar .board-bar-row { flex-wrap: nowrap; }
+.duel-bar .board-bar-row .btn { min-width: 0; flex: 0 1 auto; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
+@media (orientation: landscape) and (min-width: 560px) {
+  .duel {
+    grid-template:
+      'board top' auto
+      'board sheet' minmax(0, 1fr)
+      'board bottom' auto
+      'board bar' auto / minmax(0, calc(100dvh - 40px)) clamp(270px, 30vw, 340px);
+    justify-content: center; column-gap: 6px; padding-bottom: 6px;
+  }
+  .duel-sheet { display: block; overflow-x: hidden; overflow-y: auto; margin: 2px 8px; scrollbar-width: thin; }
+  .duel-bar .board-bar-row .btn { padding-left: 10px; padding-right: 10px; }
+}
+/* The cards replace the shell's player strip, which stays available to screen readers. */
+html[data-game]:has(.duel) .strip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

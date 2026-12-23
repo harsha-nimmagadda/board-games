@@ -101,12 +101,28 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status**: directions and order approved 2026-12-24. Shared shell fixes come first, then Chess.
+**Status** (2026-12-24): shared shell fixes done and live. Chess done. Next: Checkers (ask first), then the order in the direction page.
+
+| Game | State | Kit |
+|---|---|---|
+| Chess | polished: "The 1962 congress" | `src/kits/duel` |
+| all others | old look, on the new shell | |
+
+### How a polished game is put together (copy Chess)
+
+- `index.ts` imports the fonts (`@fontsource/<font>/latin-<weight>.css`) and `theme.css`; every rule is scoped by `html[data-game="<id>"]`
+  or a prefix of the game's own (`ch-`). Colours come from overriding the shell's variables there.
+- `hero.ts` (`renderHero`), `results.ts` (`renderResults`), `art.ts`, `sounds.ts`, `CREDITS.md`, `tips` (three, shown on the first match).
+- `bot.worker.ts` + `botWorker`: normal and hard bots think off the page.
+- `GameUI.settleMs()`: ms left of the last move's animation; the status, banner and results wait for it.
+- Games import only their own folder, `src/board`, `src/ui`, `src/shell` and, for families, a kit in `src/kits/`. The duel kit has the page
+  frame (cards, move sheet, bar) and `SquarePicker` (tap and drag). It has no colours: each game's theme supplies them.
+- When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;
 Checkers draws after 40 moves by each side, and a move by a man resets the count; the offline cache bug is fixed in this repo only.
 
-### Shared shell fixes to do first
+### Shared shell fixes (done)
 
 From the reference (adapt, keep our `seatColor` hook and solo-game branch):
 - `matchScreen.ts`: "Your turn" banner (1.5 s, removed once the player moves), tab title while hidden, vibration, `my-turn` pulse;
@@ -117,7 +133,8 @@ From the reference (adapt, keep our `seatColor` hook and solo-game branch):
 
 Found here:
 - `sw.template.js` deletes every cache on the origin, so opening one collection removes the offline copies of the others
-  (all collections have this line, so each repo needs the fix). Use a `bg-` prefix and delete only `bg-*` (plus our own old cache).
+  (all collections have this line, so each repo needs the fix). Now a `bg-` prefix, deleting only `bg-*`. The old
+  `cg-*` cache of this site is left alone because Card Games uses the same prefix.
 - `cg.prefs.v1` and `cg.muted` are also Card Games' keys on the same origin. Move to `bg.*`, reading the old key once.
 - The status line and results sheet do not wait for the last move's animation (Carrom shots, dice). Needs a "settled" signal from the UI.
 - Canvas animations ignore reduced motion (only CSS honours it).

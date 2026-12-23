@@ -60,7 +60,7 @@ export function botMove(
   }
 
   const maxDepth =
-    override?.maxDepth ?? (level === 'easy' ? 2 : level === 'normal' ? 4 : 10);
+    override?.maxDepth ?? (level === 'easy' ? 2 : level === 'normal' ? 4 : 32);
   const maxTimeMs =
     override?.maxTimeMs ?? (level === 'easy' ? 80 : level === 'normal' ? 300 : 1200);
 

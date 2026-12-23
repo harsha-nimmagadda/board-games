@@ -431,3 +431,22 @@ describe('chess opening book & bots', () => {
     expect(hardPoints).toBeGreaterThan(easyPoints);
   });
 });
+
+describe('chess results and endgames', () => {
+  it('names the winner once: in the title, not again in the reason', () => {
+    let s = stateFromFen('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1');
+    s = apply(s, 0, { t: 'move', from: 'd1', to: 'd8' }, 0)!;
+    const sum = engine.summary(view(s));
+    expect(sum.outcome).toEqual({ winners: [0], text: 'By checkmate' });
+    expect(sum.status).toBe('White wins by checkmate');
+  });
+
+  it('mates a lone king with a rook instead of drifting to a draw', () => {
+    let s = stateFromFen('8/8/8/3k4/8/8/8/R3K3 w - - 0 1');
+    for (let i = 0; i < 90 && !s.over; i++) {
+      const a = botMove(s, s.turn === 'w' ? 0 : 1, 'hard', makeRng(i), 0, { maxDepth: 6, maxTimeMs: 10_000 });
+      s = apply(s, s.turn === 'w' ? 0 : 1, a!, 0)!;
+    }
+    expect(s.endReason).toBe('checkmate');
+  }, 60_000);
+});
