@@ -110,6 +110,8 @@ export interface LudoState {
   /** Per-seat token progress: 0 = yard, 1..52 = shared track, 53..57 = home column, 58 = centre home. */
   tokens: number[][];
   captures: number[];
+  /** Sixes thrown by each seat, for the results. */
+  sixes: number[];
   turn: Seat;
   phase: 'roll' | 'move';
   currentRoll: number | null;
@@ -137,6 +139,7 @@ export function init(players: PlayerInfo[], st: LudoSettings, seed: number, now 
     colors,
     tokens: players.map(() => Array.from({ length: settings.tokens }, () => 0)),
     captures: players.map(() => 0),
+    sixes: players.map(() => 0),
     turn: 0,
     phase: 'roll',
     currentRoll: null,
@@ -298,6 +301,15 @@ export function legalTokens(s: Pick<LudoState, 'tokens' | 'colors' | 'captures' 
   return legalTokensFor(s, s.turn, s.currentRoll);
 }
 
+/** The moves that differ: toys on the same square (or all in the yard) are one choice, not several. */
+export function choices(s: Parameters<typeof legalTokens>[0]): number[] {
+  const seen = new Set<number>();
+  return legalTokens(s).filter((t) => {
+    const pos = s.tokens[s.turn]![t]!;
+    return !seen.has(pos) && !!seen.add(pos);
+  });
+}
+
 /** Apply a die roll for `seat`. Returns null if illegal or out of turn. */
 export function rollDice(s: LudoState, seat: Seat, now = 0): LudoState | null {
   const n = s.names.length;
@@ -306,6 +318,7 @@ export function rollDice(s: LudoState, seat: Seat, now = 0): LudoState | null {
 
   const rng = makeRng(s.rng);
   const roll = 1 + rng.int(6);
+  const sixes = roll === 6 ? s.sixes.map((k, i) => (i === seat ? k + 1 : k)) : s.sixes;
 
   // Three 6s in a row forfeit the turn without making the third move.
   if (s.settings.sixAgain && s.settings.threeSixes && roll === 6 && s.sixStreak >= 2) {
@@ -319,6 +332,7 @@ export function rollDice(s: LudoState, seat: Seat, now = 0): LudoState | null {
       sixStreak: 0,
       lastRoll: { seat, roll, bustedSixes: true, noMove: false },
       rollSeq: s.rollSeq + 1,
+      sixes,
       rng: rng.state(),
     };
   }
@@ -335,6 +349,7 @@ export function rollDice(s: LudoState, seat: Seat, now = 0): LudoState | null {
       sixStreak: 0,
       lastRoll: { seat, roll, bustedSixes: false, noMove: true },
       rollSeq: s.rollSeq + 1,
+      sixes,
       rng: rng.state(),
     };
   }
@@ -346,6 +361,7 @@ export function rollDice(s: LudoState, seat: Seat, now = 0): LudoState | null {
     rollAt: now,
     lastRoll: { seat, roll, bustedSixes: false, noMove: false },
     rollSeq: s.rollSeq + 1,
+    sixes,
     rng: rng.state(),
   };
 }
@@ -426,7 +442,7 @@ export function applyAction(s: LudoState, seat: Seat, a: LudoAction, now: number
 
 export function tick(s: LudoState, now: number): LudoState | null {
   if (s.over || s.phase !== 'move' || !s.settings.autoMove || s.currentRoll === null) return null;
-  const legal = legalTokens(s);
+  const legal = choices(s);
   if (legal.length !== 1) return null;
   if (now - s.rollAt < AUTO_MOVE_DELAY_MS) return null;
   return moveToken(s, s.turn, legal[0]!, now);
@@ -438,6 +454,7 @@ export function view(s: LudoState): LudoView {
     colors: s.colors,
     tokens: s.tokens,
     captures: s.captures,
+    sixes: s.sixes,
     turn: s.turn,
     phase: s.phase,
     currentRoll: s.currentRoll,
@@ -463,6 +480,7 @@ export function parseView(x: unknown): LudoView | null {
     colors,
     tokens,
     captures,
+    sixes,
     turn,
     phase,
     currentRoll,
@@ -503,7 +521,7 @@ export function parseView(x: unknown): LudoView | null {
 
   if (!Array.isArray(tokens) || tokens.length !== n) return null;
   if (!tokens.every((arr) => isIntArray(arr, nTok, 0, 58))) return null;
-  if (!isIntArray(captures, n, 0, 1e6)) return null;
+  if (!isIntArray(captures, n, 0, 1e6) || !isIntArray(sixes, n, 0, 1e7)) return null;
   if (!isInt(turn, 0, n - 1)) return null;
   if (phase !== 'roll' && phase !== 'move') return null;
   if (phase === 'roll' && currentRoll !== null) return null;
@@ -556,21 +574,21 @@ export function summary(v: LudoView): ViewSummary {
 
   let status: string | undefined;
   if (v.phase === 'move' && v.currentRoll !== null) {
-    status = `${v.names[v.turn] ?? '?'} rolled ${v.currentRoll} · pick a token`;
+    status = `${v.names[v.turn] ?? '?'} rolled ${v.currentRoll}${choices(v).length > 1 ? ' · choosing a toy' : ''}`;
   } else if (v.lastRoll?.bustedSixes) {
-    status = `${v.names[v.lastRoll.seat] ?? '?'} rolled three 6s · turn forfeited`;
+    status = `${v.names[v.lastRoll.seat] ?? '?'} rolled three 6s · turn lost`;
   } else if (v.lastRoll?.noMove) {
-    status = `${v.names[v.lastRoll.seat] ?? '?'} rolled ${v.lastRoll.roll} · no legal moves`;
+    status = `${v.names[v.lastRoll.seat] ?? '?'} rolled ${v.lastRoll.roll} · no move`;
   } else if (v.lastMove) {
     const m = v.lastMove;
     const who = v.names[m.seat] ?? '?';
     if (m.captured) {
       const vic = v.names[m.captured.seat] ?? '?';
-      status = `${who} rolled ${m.roll} · captured ${vic}!`;
+      status = `${who} rolled ${m.roll} · caught ${vic}!`;
     } else if (m.reachedHome) {
-      status = `${who} rolled ${m.roll} · token home!`;
+      status = `${who} rolled ${m.roll} · home!`;
     } else if (m.from === 0) {
-      status = `${who} rolled ${m.roll} · entered play`;
+      status = `${who} rolled ${m.roll} · out of the yard`;
     } else {
       status = `${who} rolled ${m.roll}`;
     }
@@ -588,7 +606,7 @@ export function summary(v: LudoView): ViewSummary {
     const order = [...v.finished, ...rest];
     text = order.map((s, idx) => `${ordinal(idx + 1)} ${v.names[s]}`).join(' · ');
   } else {
-    text = `${v.names[winner]} wins in ${v.rollSeq} rolls`;
+    text = `Home in ${v.rollSeq} rolls`;
   }
 
   return {
@@ -613,5 +631,6 @@ export const engine: GameEngine<LudoState, LudoAction, LudoView, LudoSettings> =
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 650,
+  // Long enough for a roll or a walk to be seen before the next bot acts.
+  botDelayMs: 1000,
 };

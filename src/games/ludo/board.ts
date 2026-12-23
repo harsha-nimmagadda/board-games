@@ -1,58 +1,15 @@
 /**
- * Ludo 15×15 cross-shaped board geometry, colour mapping, safe squares, and PLAY-inspired theme.
+ * Ludo 15×15 cross-shaped board geometry, seat colours and safe squares.
+ * Colours run clockwise: 0 = red (bottom left), 1 = green (top left), 2 = yellow (top right), 3 = blue (bottom right).
  * Pure, deterministic, no DOM.
  */
-import { PIECE_COLORS, UI_FONT, type PieceShade, type Pt, type SquareGrid, type Theme, cellCenter, cellRect } from '../../board';
+import { cellCenter, cellRect, type Pt, type SquareGrid } from '../../board';
 
 export interface LudoCell {
   col: number;
   row: number;
 }
 
-/** Clockwise colours: 0 = Red (bottom-left), 1 = Green (top-left), 2 = Yellow (top-right), 3 = Blue (bottom-right). */
-export const LUDO_COLORS: readonly PieceShade[] = [
-  PIECE_COLORS.red,
-  PIECE_COLORS.green,
-  PIECE_COLORS.yellow,
-  PIECE_COLORS.blue,
-];
-
-/** Bright, cheerful tabletop theme for Ludo based on PLAY. */
-export const LUDO_THEME: Theme = {
-  name: 'ludo-play',
-  ink: '#1e293b',
-  dimInk: '#475569',
-  accent: '#f59e0b',
-  plateBg: 'rgba(255, 255, 255, 0.94)',
-  plateBorder: 'rgba(30, 41, 59, 0.18)',
-  plateInk: '#0f172a',
-  plateSub: '#0284c7',
-  font: UI_FONT,
-  barBg: 'linear-gradient(rgba(214,237,255,0), rgba(194,225,250,0.94) 32%)',
-  bg(ctx, w, h) {
-    const g = ctx.createRadialGradient(w * 0.5, h * 0.44, Math.min(w, h) * 0.1, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
-    g.addColorStop(0, '#f7fbff');
-    g.addColorStop(0.55, '#e2f1fe');
-    g.addColorStop(1, '#c5e2fa');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle pastel confetti dots baked once per resize.
-    ctx.save();
-    const step = 46;
-    const tints = ['rgba(255,255,255,0.48)', 'rgba(253,224,71,0.16)', 'rgba(134,239,172,0.14)', 'rgba(253,164,175,0.14)'];
-    for (let row = 0, y = step * 0.5; y < h; row++, y += step) {
-      const offset = (row % 2) * (step * 0.5);
-      for (let col = 0, x = offset; x < w; col++, x += step) {
-        ctx.fillStyle = tints[(row + col) % tints.length]!;
-        ctx.beginPath();
-        ctx.arc(x, y, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  },
-};
 
 /** Seat-to-colour assignment: 2 players sit opposite (Red & Yellow); 3 & 4 sit clockwise. */
 export function seatColors(nPlayers: number): number[] {

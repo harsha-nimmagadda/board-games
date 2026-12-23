@@ -1,0 +1,94 @@
+/* Ludo: "Tin toy parade". Everything is scoped to this game. */
+html[data-game="ludo"] {
+  --bg: #bfe0e2; --panel: #fdf3dc; --panel-2: #fffaf0; --input-bg: #fffaf0;
+  --border: #3b2414; --border-soft: rgba(59, 36, 20, .22);
+  --text: #3b2414; --dim: #6a4d38; --accent: #b63a16; --accent-ink: #fffaf0; --danger: #b63a16;
+  --font: 'Baloo 2', system-ui, sans-serif; --font-display: 'Baloo 2', system-ui, sans-serif;
+  color-scheme: light; background: #bfe0e2;
+}
+html[data-game="ludo"] body { background: #bfe0e2 repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 255, 255, .26) 0 9deg, transparent 9deg 18deg) fixed; color: var(--text); }
+html[data-game="ludo"] :is(h1, h2, h3, .modal-title) { letter-spacing: 0; font-weight: 800; }
+html[data-game="ludo"] select option { background: #fffaf0; }
+html[data-game="ludo"] ::placeholder { color: #7a6350; }
+html[data-game="ludo"] .mbar { background: #b63a16; color: #fffaf0; border-bottom: 4px solid #f3b61f; }
+html[data-game="ludo"] .mbar-title h2 { color: #fffaf0; }
+html[data-game="ludo"] .mbar-status { color: #ffe3d6; }
+html[data-game="ludo"] .mbar-status.my-turn { color: #ffe08a; animation: none; }
+html[data-game="ludo"] :is(.btn, .icon-btn, .modal-close) { border: 2px solid #3b2414; border-radius: 10px; background: linear-gradient(#fffdf7 0 48%, #f5e6c6) #fffaf0; color: #3b2414; box-shadow: 0 2px 0 #3b2414; font-weight: 700; }
+html[data-game="ludo"] .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+html[data-game="ludo"] :is(.btn, .icon-btn):hover:not(:disabled) { background: #fff; border-color: #3b2414; }
+html[data-game="ludo"] .btn.primary { background: linear-gradient(#d4491f 0 48%, #b63a16) #b63a16; color: #fffaf0; }
+html[data-game="ludo"] .btn.primary:hover:not(:disabled) { background: #d4491f; }
+html[data-game="ludo"] .mbar .icon-btn { background: transparent; border-color: #ffe3d6; color: #fffaf0; box-shadow: none; }
+html[data-game="ludo"] .modal-close { box-shadow: none; }
+html[data-game="ludo"] :is(.panel, .modal, .tips) { background: #fdf3dc; border: 3px solid #7d4a2b; border-radius: 14px; color: #3b2414; box-shadow: inset 0 0 0 2px #d9a066, 0 6px 0 rgba(59, 36, 20, .28); }
+html[data-game="ludo"] .seg.on { background: #fbe09a; }
+
+/* start screen */
+.lu-hero { position: relative; width: 100%; text-align: center; overflow: hidden; background: #f3b61f repeating-conic-gradient(from 0deg at 50% 100%, #f8cb55 0 10deg, transparent 10deg 20deg); border: 3px solid #7d4a2b; border-radius: 16px; box-shadow: inset 0 0 0 2px #d9a066; padding-top: 10px; color: #3b2414; }
+.lu-hero-title { margin: 0; font: 800 clamp(3.4rem, 16vw, 5rem)/.95 'Baloo 2', sans-serif; color: #b63a16; text-shadow: 0 0 0 #fdf3dc, 2px 2px 0 #fdf3dc, -2px 2px 0 #fdf3dc, 2px -2px 0 #fdf3dc, -2px -2px 0 #fdf3dc, 0 5px 0 rgba(59, 36, 20, .35); }
+.lu-hero-sub { margin: 4px 12px 6px; font-weight: 700; }
+.lu-parade { position: relative; z-index: 1; display: flex; justify-content: center; gap: clamp(2px, 2vw, 20px); margin-bottom: -9px; }
+.lu-toy { flex: none; }
+.lu-drum { height: 44px; border-top: 5px solid #3b2414; background: repeating-linear-gradient(115deg, #2e86ab 0 22px, #fdf3dc 22px 44px); }
+@media (prefers-reduced-motion: no-preference) {
+  .lu-parade .lu-toy { animation: lu-walk .7s ease-in-out infinite alternate; }
+  .lu-parade .lu-toy:nth-child(even) { animation-delay: -.7s; }
+}
+@keyframes lu-walk { from { transform: rotate(-4deg); } to { transform: rotate(4deg) translateY(-3px); } }
+
+/* match */
+html[data-game="ludo"] .cross-card { background: #fdf3dc; border: 2px solid rgba(59, 36, 20, .4); border-left: 7px solid var(--seat); border-radius: 12px; }
+html[data-game="ludo"] .cross-card.active { border-color: #3b2414; border-left-color: var(--seat); background: #fff; box-shadow: 0 0 0 3px var(--seat); }
+html[data-game="ludo"] .cross-side { color: #6a4d38; font-weight: 500; }
+@media (max-width: 400px) { html[data-game="ludo"] .cross-card { gap: 5px; padding-right: 6px; } html[data-game="ludo"] .cross-mark { width: 31px; height: 31px; } html[data-game="ludo"] .cross-side { font-size: .77rem; } }
+html[data-game="ludo"] .cross-pips { color: var(--seat-dark); }
+html[data-game="ludo"] .cross-rank { color: var(--seat-dark); font-size: 1.15rem; }
+html[data-game="ludo"] .cross-tray { background: #fdf3dc; border: 3px solid #7d4a2b; border-radius: 14px; box-shadow: inset 0 0 0 2px #d9a066; }
+html[data-game="ludo"] .cross-throw { border: 0; background: none; border-radius: 14px; }
+html[data-game="ludo"] .cross-throw:focus-visible { outline: 3px solid #2e86ab; }
+html[data-game="ludo"] .cross-say { font-size: 1.05rem; }
+@media (min-width: 900px) { html[data-game="ludo"] .cross { gap: 10px; column-gap: 16px; } html[data-game="ludo"] .cross-say { font-size: 1.2rem; } }
+html[data-game="ludo"] .turn-banner { top: 50%; padding: 6px 22px; font-size: 1.3rem; font-weight: 800; border: 3px solid #3b2414; border-radius: 12px; background: #fdf3dc; color: #3b2414; box-shadow: inset 0 0 0 3px var(--ink), 0 4px 0 #3b2414; transform: translate(-50%, -50%); animation-name: lu-banner; }
+@media (orientation: portrait) { html[data-game="ludo"] .turn-banner { top: 44%; } }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="ludo"] .turn-banner { left: 33%; } }
+@keyframes lu-banner { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(-8deg) scale(.6); } 12% { opacity: 1; transform: translate(-50%, -50%) rotate(3deg) scale(1.05); } 20%, 80% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }
+html[data-game="ludo"] .tips { bottom: auto; top: calc(50% - 40px); translate: 0 -50%; }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="ludo"] .tips { left: 33%; } }
+
+/* results */
+html[data-game="ludo"] .modal.results { width: min(520px, 100%); }
+.lu-podium { display: flex; justify-content: center; align-items: flex-end; gap: 4px; margin-top: 6px; border-bottom: 4px solid #3b2414; }
+.lu-step { flex: 0 1 120px; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.lu-step .lu-toy { margin-bottom: -6px; position: relative; z-index: 1; }
+.lu-block { width: 100%; box-sizing: border-box; padding: 4px 6px; text-align: center; color: #3b2414; border: 2px solid #3b2414; border-bottom: 0; border-radius: 8px 8px 0 0; background: #fbe09a; line-height: 1.2; }
+.lu-block b { display: block; font-weight: 800; font-size: 1.15rem; }
+.lu-block span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lu-step.p1 .lu-block { min-height: 84px; background: #f3b61f; }
+.lu-step.p2 .lu-block { min-height: 64px; }
+.lu-step.p3 .lu-block { min-height: 52px; background: #f7d9b8; }
+.lu-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.lu-table th { font-size: .82rem; font-weight: 600; color: #6a4d38; text-align: right; padding: 2px 4px; }
+.lu-table td { text-align: right; padding: 4px; border-top: 1px solid rgba(59, 36, 20, .22); font-weight: 600; }
+.lu-table :is(th, td):first-child { text-align: left; }
+.lu-table td b { font-weight: 700; margin-right: 6px; }
+.lu-table td span { color: #6a4d38; font-size: .85rem; font-weight: 500; }
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .lu-hero { padding-top: 4px; }
+  .lu-hero-title { font-size: 2.7rem; }
+  .lu-hero-sub { margin: 0 12px; }
+  .lu-drum { height: 16px; }
+  .lu-parade .lu-toy { width: 54px !important; height: 54px !important; }
+  html[data-game="ludo"] .modal.results { width: min(660px, 100%); }
+  html[data-game="ludo"] .modal.results .modal-head { padding: 6px 16px 0; }
+  html[data-game="ludo"] .modal.results .modal-body { padding: 2px 16px 6px; }
+  html[data-game="ludo"] .modal.results .modal-foot { padding: 7px 16px 9px; }
+  .lu-res { display: flex; gap: 16px; align-items: flex-end; }
+  .lu-podium { flex: 1; min-width: 0; }
+  .lu-table { flex: 1; width: auto; margin: 0; }
+  .lu-table td { padding: 2px 4px; }
+  .lu-step.p1 .lu-block { min-height: 66px; }
+  .lu-step.p2 .lu-block { min-height: 54px; }
+}

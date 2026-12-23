@@ -334,6 +334,13 @@ describe('ludo engine & house rules', () => {
     expect(ticked.phase).toBe('roll');
     expect(ticked.turn).toBe(1);
 
+    // Several toys on the same square are one choice, so it is played for you
+    const sSame = stateWith(
+      { tokens: [[0, 0, 0, 0], [0, 0, 0, 0]], phase: 'move', currentRoll: 6, rollAt: 1000 },
+      { autoMove: true },
+    );
+    expect(tick(sSame, 1000 + AUTO_MOVE_DELAY_MS)!.tokens[0]).toEqual([1, 0, 0, 0]);
+
     // autoMove OFF -> tick returns null
     const sOff = stateWith(
       { tokens: [[5, 0, 0, 0], [0, 0, 0, 0]], phase: 'move', currentRoll: 3, rollAt: 1000 },
@@ -347,6 +354,15 @@ describe('ludo engine & house rules', () => {
       { autoMove: true },
     );
     expect(tick(sTwo, 10000)).toBeNull();
+  });
+
+  it('counts sixes for each player and rejects a bad count from the network', () => {
+    let s = init(players(2), DEFAULT_SETTINGS, 1, 0);
+    s = rollDice({ ...s, rng: seedForRoll(6) }, 0, 0)!;
+    expect(s.sixes).toEqual([1, 0]);
+    const v = JSON.parse(JSON.stringify(game.engine.view(s, null)));
+    expect(game.engine.parseView({ ...v, sixes: [1] })).toBeNull();
+    expect(game.engine.parseView({ ...v, sixes: undefined })).toBeNull();
   });
 
   it('rejects out-of-turn, wrong-phase, illegal token, post-game, and malformed actions', () => {

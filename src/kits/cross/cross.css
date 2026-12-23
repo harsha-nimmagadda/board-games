@@ -1,0 +1,46 @@
+/* Cross kit layout (Ludo, Pachisi): seat cards beside their own arm of the board, and one tray with the throw,
+   what happened and the choices. Structure only; each game's theme.css gives it its look. */
+.cross {
+  flex: 1; min-height: 0; width: 100%; display: grid; gap: 6px; padding: 6px;
+  grid-template: 'tl tr' auto 'board board' minmax(0, 1fr) 'bl br' auto 'tray tray' auto / minmax(0, 1fr) minmax(0, 1fr);
+}
+.cross-board { grid-area: board; display: flex; min-width: 0; min-height: 0; }
+.cross-card { min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 7px; padding: 3px 9px 3px 5px; }
+.cross-card[data-corner="tl"] { grid-area: tl; }
+.cross-card[data-corner="tr"] { grid-area: tr; }
+.cross-card[data-corner="bl"] { grid-area: bl; }
+.cross-card[data-corner="br"] { grid-area: br; }
+.cross-mark { flex: none; width: 36px; height: 36px; }
+.cross-who { flex: 1; min-width: 0; line-height: 1.15; }
+.cross-name { display: block; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cross-side { display: block; font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cross-pips { flex: none; display: grid; grid-template-columns: repeat(2, 9px); gap: 3px; }
+.cross-pip { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; }
+.cross-pip.on { background: currentColor; }
+.cross-rank { flex: none; font-weight: 800; }
+.cross-tray { grid-area: tray; display: flex; align-items: center; gap: 12px; min-height: 96px; padding: 6px 10px; margin-bottom: env(safe-area-inset-bottom); }
+.cross-throw { flex: none; padding: 0; line-height: 0; cursor: pointer; }
+.cross-throw:disabled { cursor: default; }
+.cross-throw canvas { display: block; }
+.cross-talk { flex: 1; min-width: 0; }
+.cross-say { margin: 0; font-weight: 700; line-height: 1.25; }
+.cross-choices { display: flex; gap: 6px; margin-top: 6px; }
+.cross-choices:empty { display: none; }
+.cross-choices .btn { min-height: 40px; min-width: 0; flex: 0 1 96px; padding: 2px 4px; white-space: pre-line; text-align: center; line-height: 1.15; font-size: .88rem; }
+@media (orientation: landscape) and (min-width: 560px) {
+  .cross {
+    grid-template: 'board tl' auto 'board tr' auto 'board br' auto 'board bl' auto 'board tray' minmax(0, 1fr) / minmax(0, calc(100dvh - 40px)) clamp(250px, 32vw, 340px);
+    justify-content: center; column-gap: 12px; align-content: stretch;
+  }
+  .cross-tray { align-self: start; }
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .cross { gap: 4px; padding: 4px 6px; column-gap: 10px; }
+  .cross-card { min-height: 38px; padding-block: 1px; }
+  .cross-mark { width: 32px; height: 32px; }
+  .cross-tray { padding: 5px 8px; gap: 9px; }
+  .cross-choices { margin-top: 4px; gap: 4px; }
+  .cross-choices .btn { min-height: 36px; padding: 1px 4px; font-size: .84rem; }
+}
+/* The cards replace the shell's player strip, which stays available to screen readers. */
+html[data-game]:has(.cross) .strip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

@@ -139,6 +139,10 @@ export class MatchScreen {
     if (this.destroyed || this.perspective === null) return;
     const sum = this.currentSummary();
     if (!sum.toAct.includes(this.perspective)) return;
+    // They know it is their turn: no late "Your turn!" after they have already played.
+    this.stageWrap.querySelector('.turn-banner')?.remove();
+    this.prevTurnOwner = this.perspective;
+    this.prevCanAct = true;
     this.opts.source.submit(this.perspective, a);
   }
 
@@ -197,6 +201,9 @@ export class MatchScreen {
       this.clearTitleAlert();
       // Moved before the "Your turn!" banner faded: don't leave it covering the next player's turn.
       this.stageWrap.querySelector('.turn-banner')?.remove();
+      // Noted now, not when the board settles: a newer update may replace that timer, and the next turn needs its banner.
+      this.prevTurnOwner = null;
+      this.prevCanAct = false;
     }
 
     // Everything below tells the player what happened: hold it until the board has finished showing it.

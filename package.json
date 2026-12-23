@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@fontsource/baloo-2": "^5.3.1",
     "@fontsource/bodoni-moda": "^5.3.1",
     "@fontsource/kalam": "^5.3.1",
     "@fontsource/libre-franklin": "^5.3.1",
