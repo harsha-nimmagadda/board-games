@@ -119,7 +119,7 @@ describe('connect-four engine', () => {
     expect(after.winLine).toBeNull();
     const sum = summary(after);
     expect(sum.toAct).toEqual([]);
-    expect(sum.outcome).toEqual({ winners: [], text: 'Board is full — draw!' });
+    expect(sum.outcome).toEqual({ winners: [], text: 'No four in a row. The cabinet is full.' });
   });
 
   it('rejects out-of-turn, full-column, out-of-bounds, post-game, and malformed actions', () => {

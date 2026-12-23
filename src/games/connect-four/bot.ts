@@ -1,15 +1,17 @@
 /**
  * Four in a Row bots:
- *  - easy: random legal move with a small (25%) chance to block an immediate win
+ *  - easy: random legal move, but usually takes a win (60%) and sometimes blocks one (25%)
  *  - normal: takes immediate wins, blocks immediate opponent wins, otherwise depth-4 negamax alpha-beta
- *  - hard: iterative-deepening negamax alpha-beta (~480 ms) with Zobrist TT, centre-column ordering,
+ *  - hard: iterative-deepening negamax alpha-beta (700 ms, in a worker) with Zobrist TT, centre-column ordering,
  *          and threat-based evaluation (playable threats + odd/even row parity + stacked column threats).
  */
 import type { BotLevel, Rng, Seat } from '../types';
 import { findWinLine, legalCols, lowestEmptyRow, type ConnectFourAction, type ConnectFourState } from './engine';
 
-const HARD_TIME_MS = 480;
-const HARD_MAX_DEPTH = 11;
+const HARD_TIME_MS = 700;
+const HARD_MAX_DEPTH = 42;
+/** Ends the search even if the clock stands still, as it does in tests. More than a fast computer reaches in time. */
+const MAX_NODES = 3_000_000;
 const NORMAL_DEPTH = 4;
 const INF = 1_000_000;
 const WIN_SCORE = 100_000;
@@ -163,31 +165,17 @@ class Searcher {
     this.oppThreatMask = new Int32Array(s.cols);
   }
 
+  /** Would a token of `seat` at (col, row) complete a line? The hottest code here: no allocation. */
   private checkWinAt(col: number, row: number, seat: Seat): boolean {
     const { board, cols, rows, connect } = this;
-    const dirs: [number, number][] = [
-      [1, 0],
-      [0, 1],
-      [1, 1],
-      [1, -1],
-    ];
+    const at = row * cols + col;
     for (let d = 0; d < 4; d++) {
-      const [dc, dr] = dirs[d]!;
+      const dc = d === 1 ? 0 : 1;
+      const dr = d === 0 ? 0 : d === 3 ? -1 : 1;
+      const step = dr * cols + dc;
       let count = 1;
-      let c = col + dc;
-      let r = row + dr;
-      while (c >= 0 && c < cols && r >= 0 && r < rows && board[r * cols + c] === seat) {
-        count++;
-        c += dc;
-        r += dr;
-      }
-      c = col - dc;
-      r = row - dr;
-      while (c >= 0 && c < cols && r >= 0 && r < rows && board[r * cols + c] === seat) {
-        count++;
-        c -= dc;
-        r -= dr;
-      }
+      for (let c = col + dc, r = row + dr, i = at + step; c < cols && r >= 0 && r < rows && board[i] === seat; c += dc, r += dr, i += step) count++;
+      for (let c = col - dc, r = row - dr, i = at - step; c >= 0 && r >= 0 && r < rows && board[i] === seat; c -= dc, r -= dr, i -= step) count++;
       if (count >= connect) return true;
     }
     return false;
@@ -331,7 +319,7 @@ class Searcher {
   }
 
   private negamax(depth: number, alpha: number, beta: number, seat: Seat, ply: number, useThreats: boolean): number {
-    if ((++this.nodes & 1023) === 0 && nowMs() >= this.deadline) {
+    if ((++this.nodes & 1023) === 0 && (this.nodes >= MAX_NODES || nowMs() >= this.deadline)) {
       this.aborted = true;
       return 0;
     }
@@ -345,6 +333,22 @@ class Searcher {
       if (r >= 0 && this.checkWinAt(col, r, seat)) {
         return WIN_SCORE - ply;
       }
+    }
+    // The other side threatens to win at once: block it, or lose if there are two
+    let forced = -1;
+    for (let col = 0; col < this.cols; col++) {
+      const r = this.nextRow[col]!;
+      if (r >= 0 && this.checkWinAt(col, r, 1 - seat)) {
+        if (forced >= 0) return -(WIN_SCORE - ply - 1);
+        forced = col;
+      }
+    }
+    if (forced >= 0 && useThreats) {
+      // Only one move to look at, so it costs no depth
+      this.push(forced, seat);
+      const val = -this.negamax(depth, -beta, -alpha, 1 - seat, ply + 1, useThreats);
+      this.pop(forced, seat);
+      return this.aborted ? 0 : val;
     }
 
     if (depth <= 0) {
@@ -417,7 +421,7 @@ class Searcher {
     }
   }
 
-  findBest(seat: Seat, maxDepth: number, iterative: boolean, useThreats: boolean, rng: Rng): number {
+  findBest(seat: Seat, maxDepth: number, iterative: boolean, useThreats: boolean, margin: number, rng: Rng): number {
     // 1. Immediate win
     for (let i = 0; i < this.cols; i++) {
       const col = this.order[i]!;
@@ -434,40 +438,44 @@ class Searcher {
     }
 
     const startDepth = iterative ? 1 : maxDepth;
-    let bestCol = this.order.find((c) => this.nextRow[c]! >= 0)!;
+    const rootOrder = this.order.filter((c) => this.nextRow[c]! >= 0);
+    let bestCol = rootOrder[0]!;
+    let close = [bestCol];
 
     for (let depth = startDepth; depth <= maxDepth; depth++) {
       let iterBestCol = bestCol;
       let iterBestVal = -INF;
-      let alpha = -INF;
       const beta = INF;
+      const scores: [number, number][] = [];
 
-      // Search previous best first, then centre-ordered columns
-      const tryOrder: number[] = [];
-      if (this.nextRow[bestCol]! >= 0) tryOrder.push(bestCol);
-      for (const c of this.order) {
-        if (c !== bestCol && this.nextRow[c]! >= 0) tryOrder.push(c);
-      }
+      // Previous best first, then the other columns
+      const tryOrder = [bestCol, ...rootOrder.filter((c) => c !== bestCol)];
 
       for (const col of tryOrder) {
         this.push(col, seat);
-        const val = -this.negamax(depth - 1, -beta, -alpha, opp, 1, useThreats);
+        // The window stays open by `margin`, so scores that close to the best are exact and safe to choose between.
+        // Below it a score is only an upper bound, and the move may be much worse than it looks.
+        const val = -this.negamax(depth - 1, -beta, -Math.max(-INF, iterBestVal - margin - 1), opp, 1, useThreats);
         this.pop(col, seat);
         if (this.aborted) break;
-        if (val > iterBestVal || (val === iterBestVal && rng.next() < 0.15)) {
+        scores.push([col, val]);
+        if (val > iterBestVal) {
           iterBestVal = val;
           iterBestCol = col;
         }
-        if (val > alpha) alpha = val;
       }
 
+      // The last best column is searched first, so even an unfinished round can only improve on it.
+      if (iterBestVal > -INF && !(this.aborted && iterBestCol === bestCol)) {
+        bestCol = iterBestCol;
+        close = Math.abs(iterBestVal) >= WIN_SCORE - 50 ? [bestCol] : scores.filter(([, val]) => val >= iterBestVal - margin).map(([c]) => c);
+      }
       if (this.aborted) break;
-      bestCol = iterBestCol;
-      if (iterBestVal >= WIN_SCORE - 50) break; // forced win found
+      if (Math.abs(iterBestVal) >= WIN_SCORE - 50) break; // the result is forced either way
       if (nowMs() >= this.deadline) break;
     }
 
-    return bestCol;
+    return margin > 0 ? close[rng.int(close.length)]! : bestCol;
   }
 }
 
@@ -491,6 +499,8 @@ export function botMove(s: ConnectFourState, seat: Seat, level: BotLevel, rng: R
   if (cols.length === 0) return null;
 
   if (level === 'easy') {
+    const wins = findImmediateWins(s, seat);
+    if (wins.length > 0 && rng.next() < 0.6) return { t: 'drop', col: wins[rng.int(wins.length)]! };
     const oppWins = findImmediateWins(s, 1 - seat);
     if (oppWins.length > 0 && rng.next() < 0.25) {
       return { t: 'drop', col: oppWins[rng.int(oppWins.length)]! };
@@ -500,13 +510,13 @@ export function botMove(s: ConnectFourState, seat: Seat, level: BotLevel, rng: R
 
   if (level === 'normal') {
     const searcher = new Searcher(s, nowMs() + 250, false);
-    const col = searcher.findBest(seat, NORMAL_DEPTH, false, false, rng);
+    const col = searcher.findBest(seat, NORMAL_DEPTH, false, false, 8, rng);
     return { t: 'drop', col };
   }
 
-  // Hard: iterative deepening negamax alpha-beta (~480 ms) with threat evaluation
+  // Hard: iterative deepening negamax alpha-beta  with threat evaluation
   const searcher = new Searcher(s, nowMs() + HARD_TIME_MS, true);
   const remaining = s.cols * s.rows - s.moves;
-  const col = searcher.findBest(seat, Math.min(HARD_MAX_DEPTH, remaining), true, true, rng);
+  const col = searcher.findBest(seat, Math.min(HARD_MAX_DEPTH, remaining), true, true, s.moves < 8 ? 8 : 0, rng);
   return { t: 'drop', col };
 }

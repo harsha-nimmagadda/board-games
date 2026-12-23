@@ -1,508 +1,310 @@
 /**
- * Four in a Row UI:
- * - PLAY theme tabletop with recessed board backplate and upright stand legs in the static layer.
- * - Bright blue front faceplate with round cutout holes baked into an offscreen mask canvas and drawn OVER the discs.
- * - Red/yellow discs via `drawDisc` falling with deterministic gravity + double-bounce animation.
- * - Hover/tap ghost disc over the chosen column; tap anywhere in a column to drop.
- * - Winning line highlight and responsive layout from 360 px portrait phones to desktop widescreen.
+ * Four in a Row as a prize booth. The canvas draws the cabinet, with its front laid over the falling token; the name
+ * plates and the note are DOM.
  */
-import {
-  BoardTable,
-  drawDisc,
-  drawSeatPlate,
-  pill,
-  PLAY,
-  roundRect,
-} from '../../board';
+import { TableCanvas, reducedMotion } from '../../board';
+import { h } from '../../ui/dom';
 import type { GameUI, UICtx } from '../types';
+import { BULB, CREAM, centre, drawBulbs, drawToken, fitCabinet, paintBack, paintFront, type Cabinet } from './art';
 import { lowestEmptyRow, type ConnectFourAction, type ConnectFourSettings, type ConnectFourView } from './engine';
+import { token } from './hero';
+import { playBooth } from './sounds';
 
-const DISC_STYLE = [
-  { label: 'Red', fill: '#e11d48', rim: '#881337', plateColor: '#e11d48' },
-  { label: 'Yellow', fill: '#facc15', rim: '#a16207', plateColor: '#ca8a04' },
-] as const;
+/** Rows fallen per ms², and how much speed each bounce keeps. */
+const GRAVITY = 0.00017;
+const BOUNCE = [0.34, 0.13];
+const BELL_MS = 170;
+const HOLD_MS = 950;
+const SIDE = ['Stars', 'Moons'] as const;
 
-interface Layout {
-  landscape: boolean;
-  cols: number;
-  rows: number;
-  cell: number;
-  boardX: number;
-  boardY: number;
-  boardW: number;
-  boardH: number;
-  plates: { x: number; y: number }[];
-  plateScale: number;
-  statusPos: { x: number; y: number };
+/** Height above the rest position, in rows, `t` ms after letting go from `drop` rows up. */
+function fall(drop: number, t: number): { up: number; done: boolean } {
+  const t1 = Math.sqrt((2 * drop) / GRAVITY);
+  if (t <= t1) return { up: drop - 0.5 * GRAVITY * t * t, done: false };
+  let u = t - t1;
+  for (const b of BOUNCE) {
+    const v = GRAVITY * t1 * b;
+    const len = (2 * v) / GRAVITY;
+    if (u < len) return { up: v * u - 0.5 * GRAVITY * u * u, done: false };
+    u -= len;
+  }
+  return { up: 0, done: true };
 }
-
-function computeLayout(w: number, h: number, cols: number, rows: number): Layout {
-  const landscape = w >= h * 1.12;
-  if (landscape) {
-    const panelW = Math.max(150, Math.min(225, Math.round(w * 0.25)));
-    const availW = Math.max(120, w - panelW - 28);
-    const availH = Math.max(120, h - 22);
-    const cell = Math.floor(Math.min(availW / (cols + 0.4), availH / (rows + 1.45)));
-    const boardW = cell * cols;
-    const boardH = cell * rows;
-    const ghostSpace = cell * 0.96;
-    const standSpace = cell * 0.34;
-    const totalH = ghostSpace + boardH + standSpace;
-    const boardX = Math.round(14 + (availW - boardW) / 2);
-    const boardY = Math.round((h - totalH) / 2 + ghostSpace);
-
-    const panelX = boardX + boardW + (w - boardX - boardW) / 2;
-    const plateScale = Math.max(0.75, Math.min(1.04, panelW / 185));
-    const cy = boardY + boardH * 0.44;
-    const plates = [
-      { x: panelX, y: cy - 34 * plateScale },
-      { x: panelX, y: cy + 34 * plateScale },
-    ];
-    return {
-      landscape,
-      cols,
-      rows,
-      cell,
-      boardX,
-      boardY,
-      boardW,
-      boardH,
-      plates,
-      plateScale,
-      statusPos: { x: panelX, y: Math.min(h - 22, cy + 92 * plateScale) },
-    };
-  }
-
-  const topMargin = 54;
-  const bottomMargin = 32;
-  const availW = Math.max(120, w - 20);
-  const availH = Math.max(120, h - topMargin - bottomMargin);
-  const cell = Math.floor(Math.min(availW / (cols + 0.35), availH / (rows + 1.45)));
-  const boardW = cell * cols;
-  const boardH = cell * rows;
-  const ghostSpace = cell * 0.96;
-  const standSpace = cell * 0.32;
-  const totalH = ghostSpace + boardH + standSpace;
-  const boardX = Math.round((w - boardW) / 2);
-  const boardY = Math.round(topMargin + (availH - totalH) / 2 + ghostSpace);
-
-  const plateScale = Math.max(0.74, Math.min(0.95, (w - 20) / 340));
-  const plateY = Math.max(24, topMargin * 0.48);
-  const spread = Math.min(w * 0.26, Math.max(82, boardW * 0.31));
-  const plates = [
-    { x: w * 0.5 - spread, y: plateY },
-    { x: w * 0.5 + spread, y: plateY },
-  ];
-  return {
-    landscape,
-    cols,
-    rows,
-    cell,
-    boardX,
-    boardY,
-    boardW,
-    boardH,
-    plates,
-    plateScale,
-    statusPos: { x: w * 0.5, y: Math.min(h - 16, boardY + boardH + standSpace + 14) },
-  };
-}
-
-function drawStaticBackplate(g: CanvasRenderingContext2D, w: number, h: number, cols: number, rows: number): void {
-  const lay = computeLayout(w, h, cols, rows);
-  const { cell, boardX, boardY, boardW, boardH } = lay;
-  const pad = Math.max(5, Math.round(cell * 0.14));
-  const fx = boardX - pad;
-  const fy = boardY - pad;
-  const fw = boardW + pad * 2;
-  const fh = boardH + pad * 2;
-  const legW = Math.max(10, Math.round(cell * 0.28));
-  const footH = Math.max(8, Math.round(cell * 0.24));
-
-  g.save();
-  // Tabletop shadow under stand
-  roundRect(g, fx - legW * 0.4, fy + fh + footH * 0.35, fw + legW * 0.8, footH * 0.75, footH * 0.35);
-  g.fillStyle = 'rgba(15, 23, 42, 0.22)';
-  g.fill();
-
-  // Upright stand side feet (left and right)
-  for (const lx of [fx - legW * 0.35, fx + fw - legW * 0.65]) {
-    roundRect(g, lx, fy + fh - 10, legW, footH + 10, 6);
-    g.fillStyle = '#1e40af';
-    g.fill();
-    g.lineWidth = 1.5;
-    g.strokeStyle = '#172554';
-    g.stroke();
-  }
-
-  // Deep recessed navy backing inside frame so empty holes have depth
-  roundRect(g, fx, fy, fw, fh, Math.max(8, cell * 0.2));
-  g.fillStyle = '#0f2557';
-  g.fill();
-  g.restore();
-}
-
-function buildMaskCanvas(
-  prev: HTMLCanvasElement | null,
-  w: number,
-  h: number,
-  dpr: number,
-  lay: Layout,
-): HTMLCanvasElement {
-  const c = prev ?? document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w * dpr));
-  c.height = Math.max(1, Math.round(h * dpr));
-  const mg = c.getContext('2d')!;
-  mg.setTransform(dpr, 0, 0, dpr, 0, 0);
-  mg.clearRect(0, 0, w, h);
-
-  const { cols, rows, cell, boardX, boardY, boardW, boardH } = lay;
-  const pad = Math.max(5, Math.round(cell * 0.14));
-  const fx = boardX - pad;
-  const fy = boardY - pad;
-  const fw = boardW + pad * 2;
-  const fh = boardH + pad * 2;
-  const rad = Math.max(8, cell * 0.2);
-  const holeR = cell * 0.385;
-
-  // Bright blue upright faceplate
-  const grad = mg.createLinearGradient(fx, fy, fx, fy + fh);
-  grad.addColorStop(0, '#3b82f6');
-  grad.addColorStop(0.5, '#2563eb');
-  grad.addColorStop(1, '#1d4ed8');
-  roundRect(mg, fx, fy, fw, fh, rad);
-  mg.fillStyle = grad;
-  mg.fill();
-  mg.lineWidth = 2;
-  mg.strokeStyle = '#1e3a8a';
-  mg.stroke();
-
-  // Punch circular holes out of the blue faceplate
-  mg.save();
-  mg.globalCompositeOperation = 'destination-out';
-  for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const cx = boardX + (col + 0.5) * cell;
-      const cy = boardY + (r + 0.5) * cell;
-      mg.beginPath();
-      mg.arc(cx, cy, holeR, 0, Math.PI * 2);
-      mg.fill();
-    }
-  }
-  mg.restore();
-
-  // Molded bevel rim around every hole
-  mg.lineWidth = Math.max(1.5, cell * 0.045);
-  mg.strokeStyle = 'rgba(15, 23, 42, 0.36)';
-  for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const cx = boardX + (col + 0.5) * cell;
-      const cy = boardY + (r + 0.5) * cell;
-      mg.beginPath();
-      mg.arc(cx, cy, holeR + 0.6, 0, Math.PI * 2);
-      mg.stroke();
-    }
-  }
-
-  return c;
-}
-
-interface DropAnim {
-  col: number;
-  row: number;
-  seat: number;
-  start: number;
-  clacked: boolean;
-}
-
-function dropProgressY(dt: number, yStart: number, yEnd: number, cell: number): { y: number; done: boolean; hitBottom: boolean } {
-  const dist = Math.max(1, yEnd - yStart);
-  const g = 0.00019 * Math.max(24, cell);
-  const t1 = Math.sqrt((2 * dist) / g);
-  if (dt <= t1) {
-    return { y: yStart + 0.5 * g * dt * dt, done: false, hitBottom: false };
-  }
-  const v1 = g * t1;
-  const vb1 = v1 * 0.34;
-  const tb1 = (2 * vb1) / g;
-  if (dt <= t1 + tb1) {
-    const u = dt - t1;
-    return { y: yEnd - (vb1 * u - 0.5 * g * u * u), done: false, hitBottom: true };
-  }
-  const vb2 = v1 * 0.14;
-  const tb2 = (2 * vb2) / g;
-  if (dt <= t1 + tb1 + tb2) {
-    const u = dt - t1 - tb1;
-    return { y: yEnd - (vb2 * u - 0.5 * g * u * u), done: false, hitBottom: true };
-  }
-  return { y: yEnd, done: true, hitBottom: true };
-}
+const landMs = (drop: number) => Math.sqrt((2 * drop) / GRAVITY);
+const fallMs = (drop: number) => landMs(drop) * (1 + 2 * (BOUNCE[0]! + BOUNCE[1]!));
 
 export function createUI(ctx: UICtx<ConnectFourAction, ConnectFourSettings>): GameUI<ConnectFourView> {
   let view: ConnectFourView | null = null;
   let canAct = false;
-  let lastDims = '';
-  let lastMoves = -1;
-  let hoverCol: number | null = null;
-  let lastLayout: Layout | null = null;
-  let dropAnim: DropAnim | null = null;
+  let cab: Cabinet | null = null;
+  let dims = '';
+  /** Column under the mouse or finger, or chosen with the keys. */
+  let col = -1;
+  let held = false;
+  let start = 0;
+  let falling = false;
+  let bellAt = 0;
+  let until = 0;
+  let front: HTMLCanvasElement | null = null;
+  let frontKey = '';
+  let timers: ReturnType<typeof setTimeout>[] = [];
 
-  let maskCanvas: HTMLCanvasElement | null = null;
-  let maskSig = '';
+  const plate = (s: number) => {
+    const name = h('span', { class: 'pb-name' });
+    const side = h('span', { class: 'pb-side' });
+    return { el: h('div', { class: `pb-plate s${s}` }, token(s, 24), h('div', { class: 'pb-who' }, name, side)), name, side };
+  };
+  const plates = [plate(0), plate(1)];
+  const note = h('p', { class: 'pb-note', attrs: { 'aria-live': 'polite' } });
+  const box = h('div', { class: 'pb-cabinet' });
+  const root = h('div', { class: 'pb' }, h('div', { class: 'pb-awning', attrs: { 'aria-hidden': 'true' } }), plates[0]!.el, plates[1]!.el, box, note);
+  ctx.mount.append(root);
 
-  const ensureMask = (w: number, h: number, lay: Layout): HTMLCanvasElement => {
+  const me = ctx.localSeats.length === 1 ? ctx.localSeats[0]! : null;
+  const ready = () => canAct && performance.now() >= until - 10;
+  const open = (c: number) => view !== null && c >= 0 && lowestEmptyRow(view.board, view.cols, view.rows, c) >= 0;
+  const target = () => (view?.connect === 5 ? 'five' : 'four');
+
+  const cover = (w: number, hgt: number, k: Cabinet) => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const sig = `${Math.round(w)}x${Math.round(h)}:${dpr}:${lay.cols}x${lay.rows}`;
-    if (!maskCanvas || sig !== maskSig) {
-      maskCanvas = buildMaskCanvas(maskCanvas, w, h, dpr, lay);
-      maskSig = sig;
+    const key = `${w}x${hgt}@${dpr}:${k.cols}x${k.rows}`;
+    if (!front || key !== frontKey) {
+      front ??= document.createElement('canvas');
+      front.width = Math.max(1, Math.round(w * dpr));
+      front.height = Math.max(1, Math.round(hgt * dpr));
+      const g = front.getContext('2d')!;
+      g.scale(dpr, dpr);
+      paintFront(g, k);
+      frontKey = key;
     }
-    return maskCanvas;
+    return front;
   };
 
-  const hitColumn = (pt: { x: number; y: number }, lay: Layout): number | null => {
-    if (pt.x < lay.boardX || pt.x >= lay.boardX + lay.boardW) return null;
-    if (pt.y < lay.boardY - lay.cell * 1.15 || pt.y > lay.boardY + lay.boardH + lay.cell * 0.25) return null;
-    return Math.min(lay.cols - 1, Math.max(0, Math.floor((pt.x - lay.boardX) / lay.cell)));
-  };
-
-  const draw = (g: CanvasRenderingContext2D, w: number, h: number, now: number) => {
+  const draw = (g: CanvasRenderingContext2D, w: number, hgt: number, now: number) => {
     const v = view;
     if (!v) return;
-    const lay = computeLayout(w, h, v.cols, v.rows);
-    lastLayout = lay;
-    const { cols, rows, cell, boardX, boardY, boardW, boardH } = lay;
-    const discR = cell * 0.41;
+    const k = (cab = fitCabinet(w, hgt, v.cols, v.rows));
+    const c = k.cell;
+    const r = c * 0.43;
+    const live = ready();
+    const lm = v.lastMove;
+    const line = v.winLine && now >= bellAt ? v.winLine : null;
 
-    // 1. Subtle column highlight behind holes if hovering/selecting
-    if (canAct && !v.over && hoverCol !== null && lowestEmptyRow(v.board, cols, rows, hoverCol) >= 0) {
-      g.fillStyle = 'rgba(255, 255, 255, 0.14)';
-      g.fillRect(boardX + hoverCol * cell + 2, boardY, cell - 4, boardH);
+    if (live && col >= 0) {
+      g.fillStyle = open(col) ? 'rgba(255, 209, 102, .3)' : 'rgba(255, 255, 255, .08)';
+      g.fillRect(k.x + col * c, k.y, c, c * v.rows);
     }
+    for (let i = 0; i < v.board.length; i++) {
+      const d = v.board[i]!;
+      if (d < 0) continue;
+      const cc = i % v.cols;
+      const cr = Math.floor(i / v.cols);
+      const p = centre(k, cc, cr);
+      let up = 0;
+      let spin = 0;
+      if (falling && lm && lm.col === cc && lm.row === cr) {
+        const f = fall(cr + 1.1, now - start);
+        up = f.up;
+        spin = f.up * 0.5 * (cc % 2 ? 1 : -1);
+        if (f.done) falling = false;
+      }
+      if (line && !line.includes(i)) g.globalAlpha = 0.42;
+      drawToken(g, p.x, p.y - up * c, r, d, spin);
+      g.globalAlpha = 1;
+    }
+    g.drawImage(cover(w, hgt, k), 0, 0, w, hgt);
 
-    // 2. Settled discs + dropping disc (clipped to board + ghost entrance so disc falls inside frame)
-    g.save();
-    g.beginPath();
-    g.rect(boardX - 4, boardY - cell * 1.15, boardW + 8, boardH + cell * 1.25);
-    g.clip();
-
-    let animActive = false;
-    for (let r = 0; r < rows; r++) {
-      for (let col = 0; col < cols; col++) {
-        const val = v.board[r * cols + col]!;
-        if (val !== 0 && val !== 1) continue;
-        const cx = boardX + (col + 0.5) * cell;
-        const cy = boardY + (r + 0.5) * cell;
-
-        if (dropAnim && dropAnim.col === col && dropAnim.row === r) {
-          const yStart = boardY - cell * 0.55;
-          const res = dropProgressY(now - dropAnim.start, yStart, cy, cell);
-          if (res.hitBottom && !dropAnim.clacked) {
-            dropAnim.clacked = true;
-            ctx.sound('chip');
-          }
-          const st = DISC_STYLE[val]!;
-          drawDisc(g, cx, res.y, discR, st.fill, st.rim);
-          if (!res.done) animActive = true;
-          else dropAnim = null;
+    if (live) {
+      // Arrows over the columns that still have room; the token waits over the chosen one
+      const y = k.y - k.pad - c * 0.42;
+      for (let i = 0; i < v.cols; i++) {
+        if (!open(i)) continue;
+        const x = k.x + (i + 0.5) * c;
+        if (i === col) {
+          drawToken(g, x, y - c * 0.04, r, v.turn);
           continue;
         }
-
-        const st = DISC_STYLE[val]!;
-        drawDisc(g, cx, cy, discR, st.fill, st.rim);
-      }
-    }
-    g.restore();
-
-    // 3. Bright blue faceplate mask with round holes composited OVER the discs
-    const mask = ensureMask(w, h, lay);
-    g.drawImage(mask, 0, 0, w, h);
-
-    // 4. Hover / tap ghost disc above the chosen column
-    if (canAct && !v.over && hoverCol !== null && lowestEmptyRow(v.board, cols, rows, hoverCol) >= 0) {
-      const gx = boardX + (hoverCol + 0.5) * cell;
-      const gy = boardY - cell * 0.54;
-      const st = DISC_STYLE[v.turn]!;
-      g.save();
-      g.globalAlpha = 0.8;
-      drawDisc(g, gx, gy, discR * 0.94, st.fill, st.rim);
-      g.restore();
-    }
-
-    // 5. Winning line highlight over the mask
-    if (v.winLine && v.winLine.length >= v.connect) {
-      const first = v.winLine[0]!;
-      const last = v.winLine[v.winLine.length - 1]!;
-      const fc = first % cols;
-      const fr = (first / cols) | 0;
-      const lc = last % cols;
-      const lr = (last / cols) | 0;
-      g.save();
-      g.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      g.lineWidth = Math.max(3, cell * 0.1);
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(boardX + (fc + 0.5) * cell, boardY + (fr + 0.5) * cell);
-      g.lineTo(boardX + (lc + 0.5) * cell, boardY + (lr + 0.5) * cell);
-      g.stroke();
-
-      for (const idx of v.winLine) {
-        const c = idx % cols;
-        const r = (idx / cols) | 0;
-        const cx = boardX + (c + 0.5) * cell;
-        const cy = boardY + (r + 0.5) * cell;
         g.beginPath();
-        g.arc(cx, cy, cell * 0.39, 0, Math.PI * 2);
-        g.lineWidth = Math.max(2.5, cell * 0.08);
-        g.strokeStyle = '#ffffff';
+        g.moveTo(x - c * 0.15, y + c * 0.08);
+        g.lineTo(x + c * 0.15, y + c * 0.08);
+        g.lineTo(x, y + c * 0.26);
+        g.closePath();
+        g.fillStyle = BULB;
+        g.fill();
+      }
+      if (open(col)) {
+        // Where it will land
+        const p = centre(k, col, lowestEmptyRow(v.board, v.cols, v.rows, col));
+        g.beginPath();
+        g.arc(p.x, p.y, r * 0.78, 0, Math.PI * 2);
+        g.setLineDash([c * 0.12, c * 0.1]);
+        g.lineWidth = Math.max(2, c * 0.06);
+        g.strokeStyle = CREAM;
         g.stroke();
+        g.setLineDash([]);
       }
-      g.restore();
     }
-
-    // 6. Seat plates + disc colour badges
-    for (let s = 0; s < 2; s++) {
-      const sp = lay.plates[s]!;
-      const ds = DISC_STYLE[s]!;
-      const active = !v.over && v.turn === s;
-      const ps = drawSeatPlate(
-        g,
-        {
-          name: v.names[s] ?? `P${s + 1}`,
-          color: ds.plateColor,
-          sub: ds.label,
-          active,
-          badge: v.winner === s ? '★' : undefined,
-          bot: ctx.players[s]?.kind === 'bot',
-        },
-        sp.x,
-        sp.y,
-        lay.plateScale,
-        PLAY,
-      );
-      const miniR = Math.max(6.5, 8.5 * lay.plateScale);
-      drawDisc(g, sp.x + ps.w * 0.5 - miniR * 0.35, sp.y - ps.h * 0.32, miniR, ds.fill, ds.rim, { rings: false });
-    }
-
-    // 7. Compact instruction / turn pill
-    if (!v.over) {
-      const msg = canAct ? 'Tap a column to drop' : `${v.names[v.turn]} thinking…`;
-      pill(g, msg, lay.statusPos.x, lay.statusPos.y, {
-        size: 11.5,
-        bg: 'rgba(255, 255, 255, 0.9)',
-        fg: '#0f172a',
-        border: 'rgba(37, 99, 235, 0.35)',
-        bold: false,
+    if (line) {
+      const calm = reducedMotion();
+      const shown = calm ? line.length : Math.floor((now - bellAt) / BELL_MS) + 1;
+      line.slice(0, shown).forEach((i) => {
+        const p = centre(k, i % v.cols, Math.floor(i / v.cols));
+        drawBulbs(g, p.x, p.y, c * 0.43, Math.max(2, c * 0.062), calm || now >= until ? null : Math.floor(now / 140));
       });
+    } else if (lm && !falling) {
+      const p = centre(k, lm.col, lm.row);
+      g.beginPath();
+      g.arc(p.x, p.y, c * 0.42, 0, Math.PI * 2);
+      g.lineWidth = Math.max(2.5, c * 0.075);
+      g.strokeStyle = BULB;
+      g.stroke();
     }
-
-    if (animActive) table.pc.animate(32);
   };
 
-  const dims = () => {
-    if (view) return { cols: view.cols, rows: view.rows };
-    const sz = ctx.settings.size;
-    return sz === '8x7' ? { cols: 8, rows: 7 } : sz === '9x7' ? { cols: 9, rows: 7 } : { cols: 7, rows: 6 };
-  };
-
-  const table = new BoardTable(ctx.mount, draw, {
-    theme: PLAY,
-    staticDraw: (g, w, h) => {
-      const d = dims();
-      drawStaticBackplate(g, w, h, d.cols, d.rows);
-    },
+  const pc = new TableCanvas(box, draw, (g, w, hgt) => {
+    if (view) paintBack(g, fitCabinet(w, hgt, view.cols, view.rows));
   });
-  table.bar.set([]);
 
-  let pointerDownCol: number | null = null;
+  /** Whose turn and what happened, once the token has settled. */
+  const sync = () => {
+    const v = view;
+    if (!v) return;
+    plates.forEach((p, s) => {
+      p.name.textContent = v.names[s] ?? '?';
+      p.side.textContent = `${SIDE[s]}${me === s ? ' (you)' : ''}`;
+      p.el.classList.toggle('active', !v.over && v.turn === s);
+      p.el.classList.toggle('won', v.winner === s);
+    });
+    if (v.winner !== null) note.textContent = `${me === v.winner ? 'You have' : `${v.names[v.winner]} has`} ${target()} in a row!`;
+    else if (v.over) note.textContent = 'The cabinet is full. Nobody wins.';
+    else if (canAct) note.textContent = v.moves < 2 ? 'Tap a column to drop a token.' : `Line up ${target()} to win.`;
+    else note.textContent = `Waiting for ${v.names[v.turn]}.`;
+  };
 
+  const clearTimers = () => {
+    timers.forEach(clearTimeout);
+    timers = [];
+  };
+  const later = (ms: number, fn: () => void) => (ms < 8 ? fn() : void timers.push(setTimeout(fn, ms)));
+
+  const drop = (c: number) => {
+    if (!view || !ready()) return;
+    if (open(c)) return ctx.act({ t: 'drop', col: c });
+    playBooth('full');
+    note.textContent = 'That column is full.';
+  };
+  const colAt = (e: PointerEvent) => {
+    if (!cab) return -1;
+    const p = pc.point(e);
+    const c = Math.floor((p.x - cab.x) / cab.cell);
+    return c >= 0 && c < cab.cols && p.y >= 0 && p.y <= cab.y + cab.cell * (cab.rows + 0.6) ? c : -1;
+  };
+  const choose = (c: number) => {
+    if (c === col) return;
+    col = c;
+    pc.redraw();
+  };
   const onMove = (e: PointerEvent) => {
-    if (!canAct || !view || view.over || !lastLayout) {
-      if (hoverCol !== null) {
-        hoverCol = null;
-        table.pc.redraw();
-      }
-      return;
-    }
-    const col = hitColumn(table.pc.point(e), lastLayout);
-    if (col !== hoverCol) {
-      hoverCol = col;
-      table.pc.redraw();
-    }
+    if (e.isPrimary && (held || e.pointerType === 'mouse')) choose(colAt(e));
   };
-
-  const onLeave = () => {
-    if (hoverCol !== null) {
-      hoverCol = null;
-      table.pc.redraw();
-    }
-  };
-
   const onDown = (e: PointerEvent) => {
-    if (!canAct || !view || view.over || !lastLayout) return;
-    const col = hitColumn(table.pc.point(e), lastLayout);
-    pointerDownCol = col;
-    if (col !== hoverCol) {
-      hoverCol = col;
-      table.pc.redraw();
-    }
+    if (!e.isPrimary || e.button !== 0) return;
+    held = true;
+    choose(colAt(e));
   };
-
+  // The token drops on release, so a finger can slide to another column first, or off the cabinet to cancel
   const onUp = (e: PointerEvent) => {
-    if (!canAct || !view || view.over || !lastLayout) {
-      pointerDownCol = null;
-      return;
-    }
-    const col = hitColumn(table.pc.point(e), lastLayout);
-    const chosen = col ?? pointerDownCol;
-    pointerDownCol = null;
-    if (chosen !== null && col !== null) {
-      ctx.act({ t: 'drop', col: chosen });
-    }
+    if (!e.isPrimary || !held) return;
+    held = false;
+    const c = colAt(e);
+    if (e.pointerType !== 'mouse') choose(-1);
+    if (c >= 0) drop(c);
   };
-
-  table.pc.canvas.addEventListener('pointermove', onMove);
-  table.pc.canvas.addEventListener('pointerleave', onLeave);
-  table.pc.canvas.addEventListener('pointerdown', onDown);
-  table.pc.canvas.addEventListener('pointerup', onUp);
+  const onLeave = () => {
+    held = false;
+    choose(-1);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const v = view;
+    if (!canAct || !v || document.querySelector('.modal')) return;
+    const el = document.activeElement;
+    if (el && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName)) return;
+    const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (step) {
+      e.preventDefault();
+      choose(col < 0 ? Math.floor(v.cols / 2) : Math.min(v.cols - 1, Math.max(0, col + step)));
+    } else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') && col >= 0) {
+      e.preventDefault();
+      drop(col);
+    } else if (/^[1-9]$/.test(e.key) && +e.key <= v.cols) drop(+e.key - 1);
+  };
+  pc.canvas.addEventListener('pointermove', onMove);
+  pc.canvas.addEventListener('pointerdown', onDown);
+  pc.canvas.addEventListener('pointerup', onUp);
+  pc.canvas.addEventListener('pointercancel', onLeave);
+  pc.canvas.addEventListener('pointerleave', onLeave);
+  window.addEventListener('keydown', onKey);
 
   return {
     update(v, _viewer, act) {
-      const dKey = `${v.cols}x${v.rows}`;
-      if (dKey !== lastDims) {
-        lastDims = dKey;
-        maskSig = '';
-        table.pc.invalidateStatic();
-      }
-      if (lastMoves >= 0 && v.moves > lastMoves && v.lastMove) {
-        dropAnim = {
-          col: v.lastMove.col,
-          row: v.lastMove.row,
-          seat: v.lastMove.seat,
-          start: performance.now(),
-          clacked: false,
-        };
-        table.pc.animate(600);
-      } else if (lastMoves < 0 || v.moves < lastMoves) {
-        dropAnim = null;
-      }
-
+      const prev = view;
+      const now = performance.now();
       view = v;
-      canAct = act;
-      lastMoves = v.moves;
-      if (!canAct) {
-        hoverCol = null;
-        pointerDownCol = null;
+      canAct = act && !v.over;
+      const key = `${v.cols}x${v.rows}`;
+      if (key !== dims) {
+        dims = key;
+        pc.invalidateStatic();
       }
-      table.pc.redraw();
+      const fresh = prev !== null && v.moves > prev.moves && v.lastMove !== null;
+      if (fresh || !prev || v.moves < prev.moves) {
+        clearTimers();
+        falling = false;
+        until = 0;
+        bellAt = 0;
+      }
+      if (fresh && v.lastMove) {
+        const calm = reducedMotion();
+        const row = v.lastMove.row;
+        const drop = row + 1.1;
+        start = now;
+        falling = !calm;
+        const land = calm ? 0 : landMs(drop);
+        if (!calm) for (let i = 0; i < row; i++) later(landMs(i + 1), () => playBooth('tick', i));
+        later(land, () => playBooth('land', row));
+        until = now + (calm ? 0 : fallMs(drop));
+        if (v.winLine) {
+          bellAt = until;
+          v.winLine.forEach((_, i) => later(bellAt - now + i * BELL_MS, () => playBooth('line', i)));
+          until += v.winLine.length * BELL_MS + HOLD_MS;
+          later(bellAt - now, sync);
+        } else if (v.over) {
+          later(until - now, () => {
+            playBooth('draw');
+            sync();
+          });
+          until += HOLD_MS;
+        }
+        pc.animate(until - now + 60);
+      }
+      later(until - now, () => {
+        sync();
+        pc.redraw();
+      });
+      pc.redraw();
     },
+    settleMs: () => Math.max(0, until - performance.now()),
     destroy() {
-      table.pc.canvas.removeEventListener('pointermove', onMove);
-      table.pc.canvas.removeEventListener('pointerleave', onLeave);
-      table.pc.canvas.removeEventListener('pointerdown', onDown);
-      table.pc.canvas.removeEventListener('pointerup', onUp);
-      maskCanvas = null;
-      table.destroy();
+      clearTimers();
+      pc.canvas.removeEventListener('pointermove', onMove);
+      pc.canvas.removeEventListener('pointerdown', onDown);
+      pc.canvas.removeEventListener('pointerup', onUp);
+      pc.canvas.removeEventListener('pointercancel', onLeave);
+      pc.canvas.removeEventListener('pointerleave', onLeave);
+      window.removeEventListener('keydown', onKey);
+      pc.destroy();
+      front = null;
+      root.remove();
     },
   };
 }

@@ -1,3 +1,7 @@
+import '@fontsource/bungee/latin-400.css';
+import '@fontsource/rubik/latin-500.css';
+import '@fontsource/rubik/latin-700.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented } from '../../ui/widgets';
 import type { GameDef } from '../types';
@@ -12,32 +16,30 @@ import {
   type ConnectFourView,
   type ConnectTarget,
 } from './engine';
+import { renderHero } from './hero';
+import { renderResults } from './results';
 import { createUI } from './ui';
 
-/** Home-card icon: bright blue upright grid with red & yellow discs. viewBox 0 0 100 100. */
+/** Home-card icon: the booth's teal cabinet under its awning. viewBox 0 0 100 100. */
 const icon = `
-  <rect x="10" y="16" width="80" height="68" rx="10" fill="#2563eb" stroke="#1e3a8a" stroke-width="3.5"/>
-  <rect x="8" y="80" width="12" height="10" rx="3" fill="#1e40af" stroke="#1e3a8a" stroke-width="2"/>
-  <rect x="80" y="80" width="12" height="10" rx="3" fill="#1e40af" stroke="#1e3a8a" stroke-width="2"/>
-  <circle cx="26" cy="34" r="7.5" fill="#0f2557"/>
-  <circle cx="50" cy="34" r="7.5" fill="#0f2557"/>
-  <circle cx="74" cy="34" r="7.5" fill="#facc15" stroke="#a16207" stroke-width="1.5"/>
-  <circle cx="26" cy="52" r="7.5" fill="#0f2557"/>
-  <circle cx="50" cy="52" r="7.5" fill="#e11d48" stroke="#881337" stroke-width="1.5"/>
-  <circle cx="74" cy="52" r="7.5" fill="#facc15" stroke="#a16207" stroke-width="1.5"/>
-  <circle cx="26" cy="70" r="7.5" fill="#e11d48" stroke="#881337" stroke-width="1.5"/>
-  <circle cx="50" cy="70" r="7.5" fill="#facc15" stroke="#a16207" stroke-width="1.5"/>
-  <circle cx="74" cy="70" r="7.5" fill="#e11d48" stroke="#881337" stroke-width="1.5"/>`;
+  <rect x="12" y="24" width="76" height="64" rx="8" fill="#0f766e"/>
+  <path d="M8 12h84v14a7 7 0 0 1-14 0a7 7 0 0 1-14 0a7 7 0 0 1-14 0a7 7 0 0 1-14 0a7 7 0 0 1-14 0a7 7 0 0 1-14 0z" fill="#fff1cf"/>
+  <path d="M8 12h14v14a7 7 0 0 1-14 0zM36 12h14v14a7 7 0 0 1-14 0zM64 12h14v14a7 7 0 0 1-14 0z" fill="#ff6f59"/>
+  <g fill="#22112f"><circle cx="50" cy="46" r="8"/><circle cx="28" cy="46" r="8"/></g>
+  <g fill="#ff6f59"><circle cx="72" cy="46" r="8"/><circle cx="50" cy="70" r="8"/></g>
+  <g fill="#fff1cf"><circle cx="28" cy="70" r="8"/><circle cx="72" cy="70" r="8"/>
+  <path d="M72 40l1.8 4 4.2.4-3.200 2.900 1 4.200-3.800-2.200-3.800 2.200 1-4.200-3.200-2.900 4.200-.4zM50 64l1.800 4 4.200.4-3.200 2.900 1 4.200-3.800-2.200-3.800 2.200 1-4.200-3.200-2.900 4.200-.4z"/></g>
+  <path d="M31 65a5.500 5.500 0 1 1-6 9a7 7 0 0 0 6-9zM75 65a5.500 5.500 0 1 1-6 9a7 7 0 0 0 6-9z" fill="#3a1f4d"/>`;
 
 const game: GameDef<ConnectFourState, ConnectFourAction, ConnectFourView, ConnectFourSettings> = {
   id: 'connect-four',
   name: 'Four in a Row',
-  blurb: 'Drop discs into the grid and connect a line of four before your rival.',
+  blurb: 'Drop tokens into the cabinet and line up four before your rival does.',
   rules: [
-    'Red moves first. Players take turns dropping one coloured disc into any non-full column.',
-    'Discs fall to the lowest unoccupied slot in that column.',
-    'First player to connect four in a row (five when Connect 5 is enabled on a larger board) — horizontally, vertically, or diagonally — wins!',
-    'If the entire grid fills up with no line of N, the match is a draw.',
+    'Stars go first. Take turns dropping one token into any column that has room.',
+    'A token falls to the lowest empty space in its column.',
+    'The first to line up four of their own wins: across, upright or diagonal. On the bigger boards you can play for five.',
+    'If the cabinet fills up with no line, it’s a draw.',
   ],
   minPlayers: 2,
   maxPlayers: 2,
@@ -49,7 +51,7 @@ const game: GameDef<ConnectFourState, ConnectFourAction, ConnectFourView, Connec
     parse: parseSettings,
     summary(s) {
       const dims = s.size.replace('x', '×');
-      return `${dims} · Connect ${s.connect}`;
+      return `${dims} · ${s.connect} in a row`;
     },
     form(get, set, disabled) {
       const s = get();
@@ -74,7 +76,7 @@ const game: GameDef<ConnectFourState, ConnectFourAction, ConnectFourView, Connec
           'Line to win',
           [
             { value: 4, text: '4 in a row', sub: 'Standard' },
-            { value: 5, text: '5 in a row', sub: '8×7 / 9×7 only' },
+            { value: 5, text: '5 in a row', sub: 'Bigger boards' },
           ],
           () => get().connect,
           (connect) => set({ ...get(), connect: get().size === '7x6' ? 4 : connect }),
@@ -83,8 +85,17 @@ const game: GameDef<ConnectFourState, ConnectFourAction, ConnectFourView, Connec
       );
     },
   },
+  seatColor: (seat) => (seat === 0 ? '#ff6f59' : '#fff1cf'),
+  tips: [
+    'Tap a column to drop your token. You can slide to another column before you let go.',
+    'The middle column is part of the most lines, so it’s worth fighting for.',
+    'Look for a drop that threatens two lines at once. Only one can be blocked.',
+  ],
   engine,
   createUI,
+  renderHero,
+  renderResults,
+  botWorker: () => new Worker(new URL('./bot.worker.ts', import.meta.url), { type: 'module' }),
 };
 
 export default game;

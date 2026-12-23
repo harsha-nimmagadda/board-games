@@ -1,6 +1,6 @@
 /**
  * Four in a Row: pure, deterministic engine (see src/games/types.ts and PLAN.md).
- * 2 players (0 = Red, 1 = Yellow). Drop discs into columns; first to connect N in a row wins.
+ * 2 players (0 = Stars, 1 = Moons). Drop tokens into columns; first to connect N in a row wins.
  */
 import type { GameEngine, PlayerInfo, Seat, ViewSummary } from '../types';
 import { isInt, isIntArray, isObj, pick } from '../util';
@@ -43,7 +43,7 @@ export interface ConnectFourState {
   cols: number;
   rows: number;
   connect: ConnectTarget;
-  /** Flat row-major board (row 0 = top, row rows-1 = bottom): -1 = empty, 0 = Red, 1 = Yellow. */
+  /** Flat row-major board (row 0 = top, row rows-1 = bottom): -1 = empty, 0 = Stars, 1 = Moons. */
   board: number[];
   turn: Seat;
   lastMove: ConnectFourLastMove | null;
@@ -195,34 +195,13 @@ export function parseView(x: unknown): ConnectFourView | null {
 }
 
 export function summary(v: ConnectFourView): ViewSummary {
-  const m = v.lastMove;
-  let status: string;
-  if (v.over) {
-    status = v.winner !== null ? `${v.names[v.winner]} connected ${v.connect}!` : 'Board full · Draw';
-  } else if (m) {
-    status = `${v.names[m.seat]} dropped col ${m.col + 1} · ${v.names[v.turn]}'s turn`;
-  } else {
-    status = `${v.names[v.turn]}'s turn`;
-  }
-
-  if (!v.over) {
-    return { toAct: [v.turn], status, outcome: null };
-  }
-
-  if (v.winner === null) {
-    return {
-      toAct: [],
-      status,
-      outcome: { winners: [], text: 'Board is full — draw!' },
-    };
-  }
+  if (!v.over) return { toAct: [v.turn], status: `${v.names[v.turn]}'s turn`, outcome: null };
+  const word = v.connect === 5 ? 'Five' : 'Four';
+  if (v.winner === null) return { toAct: [], status: 'The cabinet is full: a draw', outcome: { winners: [], text: `No ${word.toLowerCase()} in a row. The cabinet is full.` } };
   return {
     toAct: [],
-    status,
-    outcome: {
-      winners: [v.winner],
-      text: `${v.names[v.winner]} connected ${v.connect} in a row in ${v.moves} moves`,
-    },
+    status: `${v.names[v.winner]} wins`,
+    outcome: { winners: [v.winner], text: `${word} in a row after ${v.moves} drops` },
   };
 }
 
@@ -238,5 +217,5 @@ export const engine: GameEngine<ConnectFourState, ConnectFourAction, ConnectFour
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 420,
+  botDelayMs: 750,
 };

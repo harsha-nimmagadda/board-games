@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi and Reversi done. Next: Four in a Row (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi and Four in a Row done. Next: Snakes & Ladders (ask first), then the order in the direction page.
 
 | Game | State | Kit |
 |---|---|---|
@@ -110,6 +110,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Ludo | polished: "Tin toy parade" | `src/kits/cross` |
 | Pachisi | polished: "The stitched cloth" | `src/kits/cross` |
 | Reversi | polished: "The poster press" | none |
+| Four in a Row | polished: "The pier booth" | none |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -133,9 +134,12 @@ Directions, families and order: `docs/art-direction.html`.
 - Reversi: white discs carry a dot. The numbers on open squares are how many discs they flip. `lead` in the view (Black minus White after
   each move) feeds the results chart. The normal bot now looks two moves ahead; the slow bot matches are in `tests/reversi-bots.test.ts`.
 - Search bots: never pick at random between equal scores inside an alpha-beta loop. After a cut-off the score is only an upper bound, so an
-  "equal" move may be much worse. Shuffle the moves first. This made Reversi's hard bot only as good as normal. **To do with Four in a Row:**
-  `connect-four/bot.ts` has the same line (`val === iterBestVal && rng.next() < 0.15`).
+  "equal" move may be much worse. Shuffle the moves first. This made Reversi's hard bot only as good as normal.
+  Four in a Row had the same fault. To vary play, keep the window open by a margin so near-best scores are exact, then choose between those.
+- A bot that searches until a deadline also needs a cap on positions: with fake timers in a test the clock never moves and the search never ends.
 - Carrom's "decisions stay fast (< 300ms)" test measures wall-clock time and fails when the computer is busy. Look at it with Carrom.
+- Four in a Row: stars and moons, not red and yellow. The cabinet's front is a cached canvas laid over the falling token. A token drops on
+  release, so a finger can slide to another column. Bot matches are in `tests/connect-four-bots.test.ts`.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;
