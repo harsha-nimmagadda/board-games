@@ -46,6 +46,8 @@ export interface ReversiState {
   turn: Seat;
   lastMove: ReversiLastMove | null;
   moves: number;
+  /** Black's discs minus White's after each move, for the results. */
+  lead: number[];
   over: boolean;
   settings: ReversiSettings;
 }
@@ -176,6 +178,7 @@ export function init(players: PlayerInfo[], st: ReversiSettings): ReversiState {
     turn: 0,
     lastMove: null,
     moves: 0,
+    lead: [],
     over: false,
     settings,
   };
@@ -210,25 +213,28 @@ export function applyMove(s: ReversiState, seat: Seat, a: ReversiAction): Revers
     }
   }
 
+  const [c0, c1] = countDiscs(board);
   return {
     ...s,
     board,
     turn,
     lastMove: { seat, col: a.col, row: a.row, lines, passedBy },
     moves: s.moves + 1,
+    lead: [...s.lead, c0 - c1],
     over,
   };
 }
 
 export function parseView(x: unknown): ReversiView | null {
   if (!isObj(x)) return null;
-  const { names, size, board, turn, lastMove, moves, over, settings } = x;
+  const { names, size, board, turn, lastMove, moves, lead, over, settings } = x;
   if (!Array.isArray(names) || names.length !== 2) return null;
   if (!names.every((nm) => typeof nm === 'string' && nm.length <= 40)) return null;
   if (size !== 6 && size !== 8 && size !== 10) return null;
   if (!isIntArray(board, size * size, -1, 1)) return null;
   if (!isInt(turn, 0, 1)) return null;
   if (!isInt(moves, 0, 10000)) return null;
+  if (!isIntArray(lead, moves, -size * size, size * size)) return null;
   if (typeof over !== 'boolean') return null;
   if (!isObj(settings)) return null;
   if (settings.size !== size || typeof settings.showHints !== 'boolean') return null;
@@ -261,11 +267,7 @@ export function summary(v: ReversiView): ViewSummary {
       status = `${v.names[w]} wins ${Math.max(c0, c1)}–${Math.min(c0, c1)}`;
     }
   } else if (m && m.passedBy !== null) {
-    status = `${v.names[m.passedBy]}: No moves, pass · ${v.names[v.turn]}'s turn`;
-  } else if (m) {
-    let flipped = 0;
-    for (const line of m.lines) flipped += line.length;
-    status = `${v.names[m.seat]} flipped ${flipped} · ${v.names[v.turn]}'s turn`;
+    status = `${v.names[m.passedBy]} passed · ${v.names[v.turn]}'s turn`;
   } else {
     status = `${v.names[v.turn]}'s turn`;
   }
@@ -289,7 +291,7 @@ export function summary(v: ReversiView): ViewSummary {
     status,
     outcome: {
       winners: [winner],
-      text: `${v.names[winner]} wins ${Math.max(c0, c1)} discs to ${Math.min(c0, c1)}`,
+      text: `${Math.max(c0, c1)} discs to ${Math.min(c0, c1)}`,
     },
   };
 }
@@ -306,5 +308,6 @@ export const engine: GameEngine<ReversiState, ReversiAction, ReversiView, Revers
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 450,
+  // Long enough for the last flips to be seen before the bot answers.
+  botDelayMs: 800,
 };

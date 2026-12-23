@@ -10,7 +10,6 @@ import {
   summary,
   type ReversiState,
 } from '../src/games/reversi/engine';
-import { makeRng } from '../src/games/rng';
 import type { BotLevel, PlayerInfo } from '../src/games/types';
 import { MatchRunner } from '../src/shell/runner';
 
@@ -70,7 +69,7 @@ describe('reversi engine', () => {
     expect(next.over).toBe(true); // White has no discs or moves, Black has no moves
   });
 
-  it('auto-passes when opponent has no legal move and shows "No moves, pass"', () => {
+  it('auto-passes when opponent has no legal move and says who passed', () => {
     // 6x6: Black at (0,0), White at (1,0) and (3,0), Black at (4,0), Black also at (1,2) with White at (1,1)?
     // Simpler: Black plays (2,0) flipping (1,0).
     // Row 0: [B, W, ., W, W, .] -> wait: if Row 0 = [B(0), W(1), .(2), B(3), .(4), .(5)], and (0,1)=B, (1,1)=W:
@@ -105,7 +104,7 @@ describe('reversi engine', () => {
     expect(next.lastMove!.passedBy).toBe(1);
     const sum = summary(next);
     expect(sum.toAct).toEqual([0]);
-    expect(sum.status).toContain('No moves, pass');
+    expect(sum.status).toContain(' passed · ');
   });
 
   it('ends game when neither player can move and detects ties', () => {
@@ -171,24 +170,15 @@ describe('reversi engine', () => {
     r.stop();
   });
 
-  it('hard bot beats easy bot decisively', () => {
-    // Run 4 matches (2 as Black, 2 as White) on 8x8 synchronously via engine.bot for deterministic speed.
-    let hardWins = 0;
-    const rng = makeRng(2026);
-    for (let g = 0; g < 4; g++) {
-      const hardSeat = g % 2;
-      let s = init(players(), { size: 8, showHints: true });
-      while (!s.over) {
-        const level: BotLevel = s.turn === hardSeat ? 'hard' : 'easy';
-        const act = game.engine.bot(s, s.turn, level, rng, 0)!;
-        expect(act).not.toBeNull();
-        const next = game.engine.apply(s, s.turn, act, 0);
-        expect(next).not.toBeNull();
-        s = next!;
-      }
-      const sum = summary(s);
-      if (sum.outcome!.winners.includes(hardSeat)) hardWins++;
-    }
-    expect(hardWins).toBeGreaterThanOrEqual(3);
-  }, 90_000);
+  it('keeps the lead after every move and rejects a history that does not fit', () => {
+    let s = init(players(), DEFAULT_SETTINGS);
+    s = applyMove(s, 0, { t: 'move', col: 2, row: 3 })!;
+    expect(s.lead).toEqual([3]);
+    s = applyMove(s, 1, { t: 'move', col: 2, row: 2 })!;
+    expect(s.lead).toEqual([3, 0]);
+    const v = JSON.parse(JSON.stringify(s));
+    expect(game.engine.parseView(v)).toEqual(s);
+    expect(game.engine.parseView({ ...v, lead: [3] })).toBeNull();
+    expect(game.engine.parseView({ ...v, lead: [3, 99] })).toBeNull();
+  });
 });

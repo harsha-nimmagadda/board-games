@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo and Pachisi done. Next: Reversi (ask first), then the order in the direction page.
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi and Reversi done. Next: Four in a Row (ask first), then the order in the direction page.
 
 | Game | State | Kit |
 |---|---|---|
@@ -109,6 +109,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Checkers | polished: "The soda counter" | `src/kits/duel` |
 | Ludo | polished: "Tin toy parade" | `src/kits/cross` |
 | Pachisi | polished: "The stitched cloth" | `src/kits/cross` |
+| Reversi | polished: "The poster press" | none |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -129,6 +130,12 @@ Directions, families and order: `docs/art-direction.html`.
 - Pachisi: each colour is also a sign (lotus, leaf, sun, moon). Waiting pieces rest on patches in the empty corners, not in the tiny centre.
   `CrossFrame.bank` shows the throws in hand; a throw with no move stays 2.4 s (`AUTO_PASS_DELAY_MS`) and has a Pass button. `best` in the
   view is the most squares thrown in one turn. Its bots stay on the page too.
+- Reversi: white discs carry a dot. The numbers on open squares are how many discs they flip. `lead` in the view (Black minus White after
+  each move) feeds the results chart. The normal bot now looks two moves ahead; the slow bot matches are in `tests/reversi-bots.test.ts`.
+- Search bots: never pick at random between equal scores inside an alpha-beta loop. After a cut-off the score is only an upper bound, so an
+  "equal" move may be much worse. Shuffle the moves first. This made Reversi's hard bot only as good as normal. **To do with Four in a Row:**
+  `connect-four/bot.ts` has the same line (`val === iterBestVal && rng.next() < 0.15`).
+- Carrom's "decisions stay fast (< 300ms)" test measures wall-clock time and fails when the computer is busy. Look at it with Carrom.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;

@@ -1,29 +1,26 @@
 /**
  * Reversi bots:
  *  - easy: uniform random legal move
- *  - normal: greedy flip count with strong corner preference & X-square caution
- *  - hard: iterative-deepening alpha-beta (~550 ms budget) with positional weights,
+ *  - normal: looks two moves ahead (corners, mobility, stability) and plays the last 5 squares perfectly
+ *  - hard: iterative-deepening alpha-beta (~700 ms) with positional weights,
  *          mobility, corner-anchored stability, frontier penalty, and exact endgame solve (<= 12 empties).
  */
 import type { BotLevel, Rng, Seat } from '../types';
 import { DIRS, legalMoves, type ReversiAction, type ReversiState } from './engine';
 
-const HARD_TIME_MS = 550;
-const ENDGAME_EMPTIES = 12;
-const MAX_MIDGAME_DEPTH = 6;
+interface Plan {
+  ms: number;
+  depth: number;
+  /** Play the ending perfectly from this many empty squares. */
+  solve: number;
+}
+const NORMAL: Plan = { ms: 300, depth: 2, solve: 5 };
+const HARD: Plan = { ms: 700, depth: 7, solve: 12 };
 const MAX_PLY = 32;
 const INF = 1_000_000;
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
-function isCorner(col: number, row: number, size: number): boolean {
-  return (col === 0 || col === size - 1) && (row === 0 || row === size - 1);
-}
-
-function isXSquare(col: number, row: number, size: number): boolean {
-  return (col === 1 || col === size - 2) && (row === 1 || row === size - 2);
 }
 
 function adjacentCornerEmpty(board: ArrayLike<number>, size: number, col: number, row: number): boolean {
@@ -404,16 +401,25 @@ class Searcher {
     return best;
   }
 
-  findBestMove(seat: Seat, empties: number, rng: Rng): number {
+  findBestMove(seat: Seat, empties: number, rng: Rng, plan: Plan): number {
     const moves = this.movesPerPly[0]!;
     const count = this.getLegalIndices(seat, moves);
     if (count === 0) return -1;
     if (count === 1) return moves[0]!;
 
+    // Vary the play by shuffling equal moves here. Not by picking between equal scores later: after a cut-off the
+    // score is only an upper bound, so an "equal" move may be much worse.
+    for (let i = count - 1; i > 0; i--) {
+      const j = rng.int(i + 1);
+      const t = moves[i]!;
+      moves[i] = moves[j]!;
+      moves[j] = t;
+    }
+
     let bestMove = moves[0]!;
 
     // Exact endgame solve when few empties remain
-    if (empties <= ENDGAME_EMPTIES) {
+    if (empties <= plan.solve) {
       this.orderMoves(moves, count, -1);
       let alpha = -INF;
       const beta = INF;
@@ -424,7 +430,7 @@ class Searcher {
         const val = -this.negamax(empties - 1, -beta, -alpha, 1 - seat, false, true, 1);
         this.unmakeMove(seat, idx, flipped);
         if (this.aborted) break;
-        if (val > bestVal || (val === bestVal && rng.next() < 0.25)) {
+        if (val > bestVal) {
           bestVal = val;
           bestMove = idx;
         }
@@ -436,7 +442,7 @@ class Searcher {
     }
 
     // Iterative deepening alpha-beta
-    for (let depth = 1; depth <= MAX_MIDGAME_DEPTH; depth++) {
+    for (let depth = 1; depth <= plan.depth; depth++) {
       this.orderMoves(moves, count, bestMove);
       let alpha = -INF;
       const beta = INF;
@@ -449,15 +455,16 @@ class Searcher {
         const val = -this.negamax(depth - 1, -beta, -alpha, 1 - seat, false, false, 1);
         this.unmakeMove(seat, idx, flipped);
         if (this.aborted) break;
-        if (val > iterBestVal || (val === iterBestVal && rng.next() < 0.2)) {
+        if (val > iterBestVal) {
           iterBestVal = val;
           iterBest = idx;
         }
         if (val > alpha) alpha = val;
       }
 
+      // The last best move is searched first, so even an unfinished round can only improve on it.
+      if (iterBestVal > -INF) bestMove = iterBest;
       if (this.aborted) break;
-      bestMove = iterBest;
       if (iterBestVal >= 90_000) break;
       if (nowMs() >= this.deadline) break;
     }
@@ -476,33 +483,13 @@ export function botMove(s: ReversiState, seat: Seat, level: BotLevel, rng: Rng):
     return { t: 'move', col: pick.col, row: pick.row };
   }
 
-  if (level === 'normal') {
-    let bestScore = -1e9;
-    let bestMoves: typeof moves = [];
-    for (const m of moves) {
-      let flips = 0;
-      for (const line of m.lines) flips += line.length;
-      let score = flips;
-      if (isCorner(m.col, m.row, s.size)) score += 100;
-      else if (isXSquare(m.col, m.row, s.size) && adjacentCornerEmpty(s.board, s.size, m.col, m.row)) score -= 25;
-      if (score > bestScore) {
-        bestScore = score;
-        bestMoves = [m];
-      } else if (score === bestScore) {
-        bestMoves.push(m);
-      }
-    }
-    const chosen = bestMoves[rng.int(bestMoves.length)]!;
-    return { t: 'move', col: chosen.col, row: chosen.row };
-  }
-
   let empties = 0;
   for (let i = 0; i < s.board.length; i++) {
     if (s.board[i] === -1) empties++;
   }
-  const deadline = nowMs() + HARD_TIME_MS;
-  const searcher = new Searcher(s.board, s.size, deadline);
-  const idx = searcher.findBestMove(seat, empties, rng);
+  const plan = level === 'normal' ? NORMAL : HARD;
+  const searcher = new Searcher(s.board, s.size, nowMs() + plan.ms);
+  const idx = searcher.findBestMove(seat, empties, rng, plan);
   if (idx < 0) {
     const fallback = moves[0]!;
     return { t: 'move', col: fallback.col, row: fallback.row };
