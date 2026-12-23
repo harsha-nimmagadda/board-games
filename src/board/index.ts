@@ -40,3 +40,4 @@ export * from './perf';
 export * from './pieces';
 export * from './render';
 export * from './theme';
+export * from './motion';

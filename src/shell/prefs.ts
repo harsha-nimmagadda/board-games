@@ -16,12 +16,14 @@ export interface Prefs {
   seats: Record<string, LocalSeatPref[]>;
 }
 
-const KEY = 'cg.prefs.v1';
+const KEY = 'bg.prefs.v1';
+/** Used until 2026-12; Card Games (same origin) writes this key too, so it is only read when we have none of our own. */
+const OLD_KEY = 'cg.prefs.v1';
 
 export function loadPrefs(): Prefs {
   const d: Prefs = { name: '', settings: {}, seats: {} };
   try {
-    const raw = readStore(KEY);
+    const raw = readStore(KEY) ?? readStore(OLD_KEY);
     if (!raw) return d;
     const p = JSON.parse(raw) as Partial<Prefs>;
     return {

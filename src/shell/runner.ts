@@ -2,6 +2,7 @@
  * Runs a game engine authoritatively: offline, pass-and-play, and as the online host.
  * Applies actions, ticks timers, and plays bot seats. No DOM.
  */
+import type { BotReply, BotRequest } from '../games/botWorker';
 import { makeRng, randomSeed } from '../games/rng';
 import type { BotLevel, GameDef, PlayerInfo, Seat, ViewSummary } from '../games/types';
 
@@ -23,6 +24,9 @@ export class MatchRunner<S = unknown> {
   private botTimers = new Map<Seat, ReturnType<typeof setTimeout>>();
   private botRng = makeRng(randomSeed());
   private stopped = false;
+  private worker: Worker | null = null;
+  private workerFailed = false;
+  private askId = 0;
   private readonly now: () => number;
 
   constructor(
@@ -114,14 +118,8 @@ export class MatchRunner<S = unknown> {
         if (this.stopped) return;
         // Another change happened meanwhile; re-check it is still this bot's move.
         if (this.state !== before && !this.summary().toAct.includes(seat)) return;
-        const a = this.game.engine.bot(this.state, seat, p.botLevel ?? 'normal', this.botRng, this.now());
-        if (a === null) return; // asked again on the next change/tick
-        const next = this.game.engine.apply(this.state, seat, a, this.now());
-        if (next === null) {
-          console.warn(`[${this.game.id}] bot for seat ${seat} returned an illegal action`, a);
-          return;
-        }
-        this.set(next);
+        if (p.botLevel !== 'easy' && this.askWorker(seat)) return;
+        this.playBot(seat, this.game.engine.bot(this.state, seat, p.botLevel ?? 'normal', this.botRng, this.now()));
       };
       if (this.opts.manual) {
         this.botTimers.set(seat, setTimeout(() => undefined, 0));
@@ -132,8 +130,53 @@ export class MatchRunner<S = unknown> {
     }
   }
 
+  private playBot(seat: Seat, a: unknown): void {
+    if (a === null) return; // asked again on the next change/tick
+    const next = this.game.engine.apply(this.state, seat, a, this.now());
+    if (next === null) {
+      console.warn(`[${this.game.id}] bot for seat ${seat} returned an illegal action`, a);
+      return;
+    }
+    this.set(next);
+  }
+
+  /** Let the game's worker think for `seat`. False if there is none (then the caller thinks right here). */
+  private askWorker(seat: Seat): boolean {
+    if (!this.game.botWorker || this.opts.manual || this.workerFailed || typeof Worker === 'undefined') return false;
+    try {
+      this.worker ??= this.game.botWorker();
+    } catch {
+      this.workerFailed = true;
+      return false;
+    }
+    const w = this.worker;
+    const id = ++this.askId;
+    // Holds the seat's slot in botTimers so it is not asked twice; clearing it (restart, stop) drops the reply.
+    const slot = setTimeout(() => undefined, 0);
+    this.botTimers.set(seat, slot);
+    const mine = () => !this.stopped && this.botTimers.get(seat) === slot;
+    w.onerror = () => {
+      this.workerFailed = true;
+      this.worker?.terminate();
+      this.worker = null;
+      if (!mine()) return;
+      this.botTimers.delete(seat);
+      this.scheduleBots();
+    };
+    w.onmessage = (e: MessageEvent<BotReply>) => {
+      if (e.data.id !== id || !mine()) return;
+      this.botTimers.delete(seat);
+      if (this.summary().toAct.includes(seat)) this.playBot(seat, e.data.action);
+    };
+    const req: BotRequest = { id, state: this.state, seat, level: this.players[seat]?.botLevel ?? 'normal', seed: this.botRng.int(0x7fffffff), now: this.now() };
+    w.postMessage(req);
+    return true;
+  }
+
   stop(): void {
     this.stopped = true;
+    this.worker?.terminate();
+    this.worker = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.clearBots();

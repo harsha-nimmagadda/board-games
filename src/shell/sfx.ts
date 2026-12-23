@@ -28,12 +28,32 @@ export type SfxName =
   | 'ladder'
   | 'snake';
 
-const MUTE_KEY = 'cg.muted';
+const MUTE_KEY = 'bg.muted';
+const VOL_KEY = 'bg.volume';
 
 export class Sfx {
   readonly synth = new Synth();
-  private _muted = readStore(MUTE_KEY) === '1';
+  private _muted = (readStore(MUTE_KEY) ?? readStore('cg.muted')) === '1';
+  private _volume = (() => {
+    const raw = readStore(VOL_KEY);
+    const v = Number(raw);
+    return raw !== null && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+  })();
   onMuteChange: ((m: boolean) => void) | null = null;
+
+  constructor() {
+    this.synth.setVolume(this._volume);
+  }
+
+  get volume(): number {
+    return this._volume;
+  }
+
+  setVolume(v: number): void {
+    this._volume = Math.max(0, Math.min(1, v));
+    writeStore(VOL_KEY, String(this._volume));
+    this.synth.setVolume(this._volume);
+  }
 
   get muted(): boolean {
     return this._muted;

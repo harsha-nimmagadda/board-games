@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@fontsource/bodoni-moda": "^5.3.1",
+    "@fontsource/kalam": "^5.3.1",
+    "@fontsource/libre-franklin": "^5.3.1",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",

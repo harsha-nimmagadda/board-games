@@ -6,6 +6,7 @@
  *   drawPawn(ctx, p.x, p.y, r, color);
  * For race games, call `motion.path(key, points, msPerStep)` when a move happens so the piece hops square-by-square.
  */
+import { reducedMotion } from './motion';
 import type { Placed, Pt } from './layout';
 import { compilePath, samplePath, type CompiledPath, type PathPoint } from './path';
 
@@ -58,6 +59,7 @@ export class Motion {
     opts: { delay?: number; hop?: number; now?: number } = {},
   ): void {
     const start = (opts.now ?? (typeof performance !== 'undefined' ? performance.now() : 0)) + (opts.delay ?? 0);
+    if (reducedMotion()) return; // at() then places the piece straight on its target
     const compiled = compilePath(points, msPerStep, start, opts.hop ?? 8);
     if (!compiled) return;
     const prev = this.tracks.get(key);
@@ -90,6 +92,7 @@ export class Motion {
 
   /** Position of `key` this frame, moving towards `target`. */
   at(key: string, target: Placed, now: number, dur = this.dur): Required<Placed> {
+    if (reducedMotion()) dur = 0;
     const tgt = norm(target);
     let t = this.tracks.get(key);
     if (!t) {

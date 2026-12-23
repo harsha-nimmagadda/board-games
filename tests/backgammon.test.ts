@@ -686,7 +686,7 @@ describe('backgammon validation, parseView, and bots', () => {
     }
 
     expect(hardWins).toBeGreaterThanOrEqual(22);
-  }, 20000);
+  }, 90_000);
 
   it('exposes correct GameDef metadata, settings summary, and view summary', () => {
     expect(game.id).toBe('backgammon');

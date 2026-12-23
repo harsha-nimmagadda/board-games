@@ -1,6 +1,6 @@
 // Board Games service worker (template). The build plugin in tools/swPlugin.ts fills in PRECACHE and CACHE.
 // Everything is precached on install, so the game starts offline right after the first visit.
-const CACHE = /*CACHE*/ 'cg-dev';
+const CACHE = /*CACHE*/ 'bg-dev';
 const PRECACHE = /*PRECACHE*/ [];
 
 self.addEventListener('install', (event) => {
@@ -10,8 +10,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
+      // Cache storage is shared by every site on this origin (the other game collections): only touch our own.
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k.startsWith('bg-') && k !== CACHE).map((k) => caches.delete(k)));
       await self.clients.claim();
     })(),
   );

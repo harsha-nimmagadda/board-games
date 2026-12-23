@@ -11,6 +11,7 @@ import { MatchScreen, runnerSource } from './matchScreen';
 import { OnlineRoom } from './online';
 import { displayName, loadPrefs, savePrefs, type LocalSeatPref, type Prefs } from './prefs';
 import { MatchRunner } from './runner';
+import { setActiveGame } from './theme';
 import { sfx } from './sfx';
 
 const LEVEL_TEXT: Record<BotLevel, string> = { easy: 'Easy bot', normal: 'Normal bot', hard: 'Hard bot' };
@@ -46,6 +47,7 @@ export class App {
   /** Tear down whatever is running and show the home screen. */
   home(): void {
     this.stopAll();
+    setActiveGame(null);
     this.renderHome();
   }
 
@@ -74,6 +76,9 @@ export class App {
       sfx.setMuted(!sfx.muted);
       syncMute();
     });
+    const vol = h('input', { class: 'vol', attrs: { type: 'range', min: '0', max: '100', step: '5', 'aria-label': 'Volume' } });
+    vol.value = String(Math.round(sfx.volume * 100));
+    vol.addEventListener('input', () => sfx.setVolume(Number(vol.value) / 100));
     const cards = GAMES.map((g) =>
       h(
         'button',
@@ -90,7 +95,7 @@ export class App {
       h('header', { class: 'home-head' }, h('h1', { class: 'logo', text: 'Board Games' }), h('p', { class: 'tagline', text: 'Ludo, Snakes & Ladders, Chess, Carrom and more. Play bots, pass and play, or online with friends.' })),
       h('div', { class: 'home-row' }, this.nameField(), h('button', { class: 'btn primary', text: 'Join a friend', attrs: { type: 'button' }, on: { click: () => this.joinDialog() } })),
       h('div', { class: 'shelf' }, ...cards),
-      h('div', { class: 'home-row' }, mute, install),
+      h('div', { class: 'home-row' }, mute, vol, install),
     );
     this.root.replaceChildren(screen);
   }
@@ -99,6 +104,7 @@ export class App {
 
   gamePage(game: GameDef): void {
     this.stopAll();
+    setActiveGame(game.id);
     const settingsBox = h('div', { class: 'game-settings' });
     const renderSettings = () =>
       settingsBox.replaceChildren(
@@ -122,8 +128,7 @@ export class App {
       h(
         'div',
         { class: 'gamepage-body' },
-        h('div', { class: 'gamepage-top' }, iconEl(game), h('ul', { class: 'rules' }, ...game.rules.map((r) => h('li', { text: r })))),
-        h('section', { class: 'panel' }, h('h3', { class: 'sub', text: 'Settings' }), settingsBox),
+        h('div', { class: 'gamepage-top' }, game.renderHero ? game.renderHero() : iconEl(game)),
         h(
           'div',
           { class: 'menu' },
@@ -131,10 +136,12 @@ export class App {
             ? [big('Play', 'Solo game', () => this.startLocal(game, [{ name: displayName(this.prefs), kind: 'human' }]), 'primary')]
             : [
                 big('Play vs computer', 'You against bots', () => this.localSetup(game, 'bots'), 'primary'),
-                big('Pass & play', `${Math.max(2, game.minPlayers)}–${game.maxPlayers} players on this device`, () => this.localSetup(game, 'pass')),
+                big('Pass & play', `${game.minPlayers === game.maxPlayers ? game.minPlayers : `${Math.max(2, game.minPlayers)}–${game.maxPlayers}`} players on this device`, () => this.localSetup(game, 'pass')),
                 big('Play online', 'Host a room and invite friends', () => void this.hostOnline(game)),
               ]),
         ),
+        h('section', { class: 'panel' }, h('h3', { class: 'sub', text: 'Settings' }), settingsBox),
+        h('section', { class: 'howto' }, h('h3', { class: 'sub', text: 'How to play' }), h('ul', { class: 'rules' }, ...game.rules.map((r) => h('li', { text: r })))),
       ),
     );
     this.root.replaceChildren(screen);

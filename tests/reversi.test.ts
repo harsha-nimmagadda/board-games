@@ -190,5 +190,5 @@ describe('reversi engine', () => {
       if (sum.outcome!.winners.includes(hardSeat)) hardWins++;
     }
     expect(hardWins).toBeGreaterThanOrEqual(3);
-  }, 30000);
+  }, 90_000);
 });

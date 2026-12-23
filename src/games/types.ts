@@ -38,6 +38,13 @@ export interface ViewSummary {
   scores?: (number | string)[];
   /** Short status line, e.g. "Red's turn", "Round 2 · letter K". */
   status?: string;
+  /** True when acting is only housekeeping (e.g. "Next round"), so the shell skips its "Your turn!" alert. */
+  quiet?: boolean;
+  /**
+   * Hidden-info pass & play: when the turn passes to another person on this device, keep showing the current
+   * player's own view (input off) for this long before the "pass the device" screen, so they see their result.
+   */
+  lingerMs?: number;
   /** Non-null once the match is over. */
   outcome: Outcome | null;
 }
@@ -95,6 +102,12 @@ export interface GameUI<V> {
    * `canAct`: whether the UI should accept input now; `act()` submits for `viewer`.
    */
   update(view: V, viewer: Seat | null, canAct: boolean): void;
+  /**
+   * Optional: ms until the last move has finished playing on screen (asked right after `update`). The shell holds the
+   * status line, the player strip, the "Your turn!" banner and the results until then, so they never give a roll or
+   * a shot away.
+   */
+  settleMs?(): number;
   /** Optional: keyboard shortcut handling etc. is the game's business; remove listeners here. */
   destroy(): void;
 }
@@ -136,4 +149,24 @@ export interface GameDef<S = any, A = any, V = any, St = any> {
   settings: SettingsDef<St>;
   engine: GameEngine<S, A, V, St>;
   createUI(ctx: UICtx<A, St>): GameUI<V>;
+  /**
+   * Optional title art for the game page (replaces the small icon): a hero panel in the game's own style.
+   * Theme: import the game's own stylesheet from its index.ts and scope every rule under html[data-game="<id>"]
+   * (see src/shell/theme.ts); the shell sets that attribute on the game page, lobby and match screens.
+   */
+  renderHero?(): HTMLElement;
+  /** Optional custom results panel shown in the results dialog (match stats, final board, score sheet...). */
+  renderResults?(ctx: ResultsCtx<V>): HTMLElement;
+  /** Optional: up to three short tips shown over the first match (and again from the help button). */
+  tips?: string[];
+  /** Optional worker that runs normal and hard bots off the page's thread (see src/games/botWorker.ts). */
+  botWorker?(): Worker;
+}
+
+export interface ResultsCtx<V> {
+  /** Final view: omniscient for local games, the guest's own view online. */
+  view: V;
+  outcome: Outcome;
+  players: PlayerInfo[];
+  localSeats: Seat[];
 }
