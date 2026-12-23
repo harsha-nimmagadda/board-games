@@ -1,0 +1,104 @@
+/* Chinese Checkers: "The star atlas". Everything is scoped to this game. */
+html[data-game="chinese-checkers"] {
+  --bg: #101b3b; --panel: #18264f; --panel-2: #1f3060; --input-bg: #0d1631;
+  --border: #7d6c46; --border-soft: rgba(217, 180, 91, .3);
+  --text: #f3eedd; --dim: #bcc1d6; --accent: #d9b45b; --accent-ink: #14193a; --danger: #ff9db0;
+  --font: "Alegreya Sans", system-ui, sans-serif; --font-display: Marcellus, Georgia, serif;
+  color-scheme: dark; background: #101b3b;
+}
+html[data-game="chinese-checkers"] body { background: radial-gradient(circle at 50% 30%, #22336b, #101b3b 60%, #0b1430) fixed; color: #f3eedd; font-weight: 500; font-size: 17px; font-variant-numeric: lining-nums; }
+html[data-game="chinese-checkers"] :is(h1, h2, h3, .modal-title) { font-family: Marcellus, serif; font-weight: 400; letter-spacing: .01em; }
+html[data-game="chinese-checkers"] .mbar { background: #0b1430; border-bottom: 1px solid #d9b45b; }
+html[data-game="chinese-checkers"] .mbar-title h2 { color: #f3eedd; line-height: 1.15; }
+html[data-game="chinese-checkers"] .mbar-status { color: #bcc1d6; }
+html[data-game="chinese-checkers"] .mbar-status.my-turn { color: #ecc973; animation: none; }
+html[data-game="chinese-checkers"] :is(.btn, .icon-btn, .modal-close) { border: 1.5px solid #d9b45b; border-radius: 6px; background: #1a2a58; color: #f3eedd; font-weight: 800; box-shadow: none; }
+html[data-game="chinese-checkers"] :is(.btn, .icon-btn, .modal-close):hover:not(:disabled) { background: #263a74; }
+html[data-game="chinese-checkers"] .btn.primary { background: #d9b45b; color: #14193a; }
+html[data-game="chinese-checkers"] .btn.primary:hover:not(:disabled) { background: #ecc973; }
+html[data-game="chinese-checkers"] :is(.btn small, .btn span) { color: inherit; font-weight: 500; }
+html[data-game="chinese-checkers"] :is(.btn, .icon-btn, .modal-close, .sa-turn):focus-visible { outline: 3px solid #f3eedd; outline-offset: 2px; }
+html[data-game="chinese-checkers"] .mbar .icon-btn { border-color: #7d6c46; }
+html[data-game="chinese-checkers"] :is(.panel, .modal, .tips) { background: #18264f; border: 1px solid #d9b45b; border-radius: 8px; color: #f3eedd; box-shadow: inset 0 0 0 4px #18264f, inset 0 0 0 5px rgba(217, 180, 91, .35), 0 12px 32px rgba(3, 6, 20, .6); }
+html[data-game="chinese-checkers"] .seg.on { background: #d9b45b; color: #14193a; }
+html[data-game="chinese-checkers"] .seg.on * { color: #14193a; }
+
+.sa-planet { flex: none; display: block; width: 30px; height: 30px; }
+
+/* start screen */
+.sa-hero { position: relative; width: 100%; box-sizing: border-box; height: clamp(196px, 54vw, 250px); overflow: hidden; border: 1px solid #d9b45b; border-radius: 8px; background: #0d1631; color: #f3eedd; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.sa-hero-art { position: absolute; inset: 0; }
+.sa-hero-art svg { width: 100%; height: 100%; display: block; }
+.sa-hero-title { position: relative; margin: 0; font: 400 clamp(2.4rem, 12.5vw, 3.9rem)/1 Marcellus, serif; text-shadow: 0 0 12px #0d1631, 0 0 4px #0d1631; }
+.sa-hero-title span { display: block; }
+.sa-hero-sub { position: relative; margin: 10px 16px 0; padding: 1px 10px; border-radius: 4px; background: #0d1631; color: #ecc973; font-size: 1.1rem; text-wrap: balance; }
+
+/* match */
+.sa { position: relative; flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: grid; gap: 5px; padding: 7px 4px 6px; grid-template: 'cards' auto 'board' minmax(0, 1fr) 'foot' auto / minmax(0, 1fr); }
+.sa-cards { grid-area: cards; display: grid; gap: 5px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sa.n3 .sa-cards, .sa.n5 .sa-cards, .sa.n6 .sa-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sa-card { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 3px 7px 3px 4px; border: 1.5px solid #7d6c46; border-radius: 6px; background: #18264f; box-sizing: border-box; }
+.sa-who { min-width: 0; line-height: 1.12; }
+.sa-who span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa-name { font-weight: 800; }
+.sa-at { font-size: .92rem; color: #bcc1d6; }
+.sa-card.active { background: #d9b45b; border-color: #f3eedd; color: #14193a; }
+.sa-card.active .sa-at { color: #14193a; }
+.sa-board { grid-area: board; display: flex; min-width: 0; min-height: 0; }
+.sa-foot { grid-area: foot; display: flex; align-items: center; gap: 8px; }
+.sa-story { flex: 1; min-width: 0; min-height: 48px; margin: 0; padding: 2px 12px; box-sizing: border-box; display: flex; align-items: center; border-radius: 6px; background: rgba(11, 20, 48, .85); line-height: 1.2; }
+.sa-turn { flex: none; width: 48px; height: 48px; padding: 0; display: grid; place-items: center; border: 1.5px solid #7d6c46; border-radius: 6px; background: #1a2a58; color: #f3eedd; cursor: pointer; }
+html[data-game]:has(.sa) .strip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (orientation: landscape) and (min-width: 560px) {
+  .sa { grid-template: 'board cards' auto 'board foot' auto 'board .' minmax(0, 1fr) / minmax(0, calc((100dvh - 62px) * 1.02)) clamp(230px, 38vw, 330px); justify-content: center; column-gap: 14px; row-gap: 10px; }
+  .sa .sa-cards, .sa.n3 .sa-cards, .sa.n5 .sa-cards, .sa.n6 .sa-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) and (min-height: 560px) {
+  .sa-card { padding: 7px 10px; gap: 10px; }
+  .sa-card .sa-planet { width: 42px; height: 42px; }
+  .sa-name { font-size: 1.15rem; }
+  .sa-at { font-size: 1.05rem; }
+  .sa-story { min-height: 64px; font-size: 1.15rem; }
+  .sa-turn { width: 60px; height: 60px; }
+}
+@media (orientation: landscape) and (max-height: 430px) { .sa { padding: 3px 5px; row-gap: 7px; } }
+html[data-game="chinese-checkers"] .turn-banner { padding: 7px 26px; font: 400 1.7rem/1.25 Marcellus, serif; border: 1.5px solid #d9b45b; border-radius: 6px; background: #0b1430; color: #ecc973; box-shadow: 0 6px 20px rgba(3, 6, 20, .7); }
+@media (orientation: portrait) { html[data-game="chinese-checkers"] .tips { bottom: 70px; } html[data-game="chinese-checkers"] .turn-banner { top: auto; bottom: 34px; translate: 0 50%; } }
+@media (orientation: landscape) and (min-width: 560px) { html[data-game="chinese-checkers"] .tips { left: 33%; } html[data-game="chinese-checkers"] .turn-banner { left: 76%; top: 78%; } }
+
+/* results */
+html[data-game="chinese-checkers"] .modal.results { width: min(620px, calc(100% - 10px)); }
+.sa-res { display: flex; gap: 16px; align-items: center; }
+.sa-map { flex: none; width: 236px; height: 268px; }
+.sa-figures { flex: 1; min-width: 0; }
+.sa-places { list-style: none; margin: 0; padding: 0; }
+.sa-places li { display: flex; align-items: center; gap: 7px; padding: 2px 8px 2px 3px; border-radius: 5px; }
+.sa-places li.won { background: #d9b45b; color: #14193a; font-weight: 800; }
+.sa-places .sa-planet { width: 25px; height: 25px; }
+.sa-places b { flex: none; width: 2em; }
+.sa-places span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa-places i { flex: none; font-style: normal; font-variant-numeric: lining-nums tabular-nums; }
+.sa-figures dl { margin: 7px 0 0; border-top: 1px solid #7d6c46; padding: 6px 3px 0; }
+.sa-figures dl div { display: flex; justify-content: space-between; gap: 10px; line-height: 1.4; }
+.sa-figures dt { flex: none; color: #bcc1d6; }
+.sa-figures dd { min-width: 0; margin: 0; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 559px) { .sa-res { flex-direction: column; gap: 8px; } .sa-figures { width: 100%; } }
+@media (max-width: 559px) and (max-height: 700px) {
+  .sa-map { width: 187px; height: 212px; }
+  .sa-res:is(.n4, .n5, .n6) .sa-map { width: 141px; height: 160px; }
+  .sa-res:is(.n5, .n6) .sa-places li { padding-block: 0; line-height: 1.3; }
+}
+
+/* phones held sideways */
+@media (max-height: 430px) and (min-width: 560px) {
+  .sa-hero { height: 150px; }
+  .sa-hero-title { font-size: 3rem; }
+  .sa-hero-title span { display: inline; }
+  html[data-game="chinese-checkers"] .modal.results .modal-head { padding: 6px 16px 4px; }
+  html[data-game="chinese-checkers"] .modal.results .modal-body { padding: 0 16px 6px; }
+  html[data-game="chinese-checkers"] .modal.results .modal-foot { padding: 7px 16px 11px; }
+  .sa-map { width: 150px; height: 170px; }
+  .sa-places li { line-height: 1.2; padding-block: 0; }
+  .sa-res:is(.n5, .n6) .sa-places { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
+  .sa-res:is(.n5, .n6) .sa-places li { padding: 0 5px 0 1px; gap: 5px; }
+}

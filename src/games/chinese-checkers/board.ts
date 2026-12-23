@@ -3,7 +3,6 @@
  * adjacency/jump tables, point assignments, and BFS move search.
  * Pure, deterministic, no DOM.
  */
-import { CLASSIC_SEAT_COLORS, type PieceShade } from '../../board/colors';
 import type { Seat } from '../types';
 
 export interface Hole {
@@ -196,10 +195,6 @@ export function seatStartPoints(nPlayers: number): number[] {
   }
 }
 
-export function seatShade(seat: Seat): PieceShade {
-  return CLASSIC_SEAT_COLORS[((seat % CLASSIC_SEAT_COLORS.length) + CLASSIC_SEAT_COLORS.length) % CLASSIC_SEAT_COLORS.length]!;
-}
-
 /** Rotate a unit hex-grid `(x, y)` clockwise by `point * 60°` so `viewerPoint` sits at South (bottom). */
 export function rotateForViewer(x: number, y: number, viewerPoint: number): { x: number; y: number } {
   const step = ((viewerPoint % NUM_POINTS) + NUM_POINTS) % NUM_POINTS;
@@ -268,6 +263,20 @@ export function reachableMoves(board: readonly number[], from: number): Map<numb
   return result;
 }
 
+/** Whether `seat` has any legal move. */
+export function canMove(board: readonly number[], seat: Seat): boolean {
+  for (let i = 0; i < NUM_HOLES; i++) {
+    if (board[i] !== seat) continue;
+    if (NEIGHBORS[i]!.some((a) => board[a] === -1) || JUMP_TARGETS[i]!.some((e) => board[e.over] !== -1 && board[e.land] === -1)) return true;
+  }
+  return false;
+}
+
+/** Whether the move was a hop (or a chain of them) rather than a step. */
+export function isHop(path: readonly number[]): boolean {
+  return path.length > 2 || !NEIGHBORS[path[0]!]!.includes(path[1]!);
+}
+
 /** Validate whether `path` (`[from, ...landings]`) is a legal move for `seat` on `board`. */
 export function isLegalMovePath(board: readonly number[], seat: Seat, path: readonly number[]): boolean {
   if (path.length < 2) return false;
@@ -318,10 +327,9 @@ export function targetStatus(
     else if (occ === seat) own++;
     else opp++;
   }
-  // Win when all target holes are filled with own marbles, OR (anti-blocking)
-  // opponent marbles still occupy some target holes and every other hole is filled with own marbles
-  // (with at least 1 own marble inside, so initial opponent placement never triggers on turn 0).
-  const won = empty === 0 && own > 0;
+  // Every hole taken, and more than half of them by this seat. The rest may be others who never left (anti-blocking).
+  // Without the "more than half", one marble hopping into a point its owner has hardly left would win at once.
+  const won = empty === 0 && own * 2 > holes.length;
   return { own, opp, empty, won };
 }
 

@@ -5,9 +5,10 @@
 import type { GameEngine, PlayerInfo, Seat, ViewSummary } from '../types';
 import { bool, isInt, isIntArray, isObj } from '../util';
 import {
+  canMove,
   initialDistanceSum,
+  isHop,
   isLegalMovePath,
-  NEIGHBORS,
   NUM_HOLES,
   pointHoles,
   seatDistanceSum,
@@ -53,6 +54,10 @@ export interface CCState {
   finished: Seat[];
   lastMove: CCLastMove | null;
   moves: number;
+  /** Moves made by each seat. */
+  counts: number[];
+  /** Each seat's longest chain of hops so far, as `[from, ...landings]`; empty before the first hop. */
+  best: number[][];
   over: boolean;
   settings: CCSettings;
 }
@@ -83,15 +88,18 @@ export function init(players: PlayerInfo[], st: CCSettings, _seed: number): CCSt
     finished: [],
     lastMove: null,
     moves: 0,
+    counts: players.map(() => 0),
+    best: players.map(() => []),
     over: false,
     settings,
   };
 }
 
-function nextActiveSeat(current: Seat, n: number, finished: readonly Seat[]): Seat {
+/** The next seat still playing that has a move; a seat that is shut in misses its turn. */
+function nextActiveSeat(board: readonly number[], current: Seat, n: number, finished: readonly Seat[]): Seat {
   for (let i = 1; i <= n; i++) {
     const s = (current + i) % n;
-    if (!finished.includes(s)) return s;
+    if (!finished.includes(s) && canMove(board, s)) return s;
   }
   return current;
 }
@@ -147,7 +155,7 @@ export function applyMove(s: CCState, seat: Seat, a: CCAction): CCState | null {
     over = true;
   }
 
-  const turn = over ? s.turn : nextActiveSeat(seat, n, finished);
+  const turn = over ? s.turn : nextActiveSeat(board, seat, n, finished);
 
   return {
     ...s,
@@ -160,6 +168,8 @@ export function applyMove(s: CCState, seat: Seat, a: CCAction): CCState | null {
       finishedRank,
     },
     moves,
+    counts: s.counts.map((c, i) => (i === seat ? c + 1 : c)),
+    best: s.best.map((b, i) => (i === seat && isHop(a.path) && a.path.length > b.length ? a.path.slice() : b)),
     over,
   };
 }
@@ -173,6 +183,8 @@ export function view(s: CCState): CCView {
     finished: s.finished,
     lastMove: s.lastMove,
     moves: s.moves,
+    counts: s.counts,
+    best: s.best,
     over: s.over,
     settings: s.settings,
   };
@@ -180,7 +192,7 @@ export function view(s: CCState): CCView {
 
 export function parseView(x: unknown): CCView | null {
   if (!isObj(x)) return null;
-  const { names, board, startPoints, turn, finished, lastMove, moves, over, settings } = x;
+  const { names, board, startPoints, turn, finished, lastMove, moves, counts, best, over, settings } = x;
   if (!Array.isArray(names) || names.length < 2 || names.length > 6) return null;
   if (!names.every((nm) => typeof nm === 'string' && nm.length <= 40)) return null;
   const n = names.length;
@@ -190,16 +202,20 @@ export function parseView(x: unknown): CCView | null {
   if (typeof settings.playToEnd !== 'boolean') return null;
 
   if (!isIntArray(board, NUM_HOLES, -1, n - 1)) return null;
-  const counts = new Array<number>(n).fill(0);
+  const marbles = new Array<number>(n).fill(0);
   for (const occ of board) {
-    if (occ >= 0) counts[occ]!++;
+    if (occ >= 0) marbles[occ]!++;
   }
-  if (counts.some((c) => c !== settings.pieces)) return null;
+  if (marbles.some((c) => c !== settings.pieces)) return null;
 
   if (!isIntArray(startPoints, n, 0, 5) || new Set(startPoints).size !== n) return null;
   if (!isInt(turn, 0, n - 1)) return null;
   if (!isIntArray(finished, null, 0, n - 1) || finished.length > n || new Set(finished).size !== finished.length) return null;
   if (!isInt(moves, 0, 1e7) || typeof over !== 'boolean') return null;
+
+  if (!isIntArray(counts, n, 0, 1e7)) return null;
+  if (!Array.isArray(best) || best.length !== n) return null;
+  if (!best.every((b) => isIntArray(b, null, 0, NUM_HOLES - 1) && b.length !== 1 && b.length <= 64)) return null;
 
   if (lastMove !== null) {
     if (!isObj(lastMove)) return null;
@@ -213,7 +229,7 @@ export function parseView(x: unknown): CCView | null {
   return x as unknown as CCView;
 }
 
-const ordinal = (k: number): string => (k === 1 ? '1st' : k === 2 ? '2nd' : k === 3 ? '3rd' : `${k}th`);
+export const ordinal = (k: number): string => (k === 1 ? '1st' : k === 2 ? '2nd' : k === 3 ? '3rd' : `${k}th`);
 
 export function summary(v: CCView): ViewSummary {
   const n = v.names.length;
@@ -224,25 +240,7 @@ export function summary(v: CCView): ViewSummary {
     return `${st.own}/${v.settings.pieces}`;
   });
 
-  let status: string | undefined;
-  const m = v.lastMove;
-  if (m) {
-    const who = v.names[m.seat] ?? '?';
-    const hops = m.path.length - 1;
-    if (m.finishedRank !== null) {
-      status = `${who} filled their target!`;
-    } else if (hops > 1) {
-      status = `${who} hopped ${hops}×`;
-    } else {
-      const from = m.path[0]!;
-      const to = m.path[1]!;
-      status = NEIGHBORS[from]!.includes(to) ? `${who} stepped` : `${who} jumped`;
-    }
-  }
-
-  if (!v.over) {
-    return { toAct: [v.turn], scores, status, outcome: null };
-  }
+  if (!v.over) return { toAct: [v.turn], scores, status: `${v.names[v.turn] ?? '?'}'s turn`, outcome: null };
 
   const rankedRest = rankByProgress(v);
   const fullOrder = [...v.finished, ...rankedRest];
@@ -264,21 +262,21 @@ export function summary(v: CCView): ViewSummary {
     });
   }
 
+  const w = winners[0]!;
   let text: string;
   if (v.finished.length === 0) {
-    text = `Move limit reached · ${fullOrder.map((s, idx) => `${ordinal(idx + 1)} ${v.names[s]}`).join(' · ')}`;
-  } else if (v.settings.playToEnd && n > 2) {
-    text = fullOrder.map((s, idx) => `${ordinal(idx + 1)} ${v.names[s]}`).join(' · ');
+    text = 'Move limit reached: the most progress wins';
   } else {
-    text = `${v.names[winners[0]!] ?? '?'} wins in ${v.moves} moves`;
+    const own = targetStatus(v.board, w, v.startPoints[w]!, v.settings.pieces).own;
+    const k = v.settings.playToEnd && n > 2 ? 0 : v.counts[w]!;
+    text = own < v.settings.pieces ? 'Filled the point, with others still in it' : k ? `Filled the point in ${k} moves` : 'First to fill the point';
   }
+  return { toAct: [], scores, status: v.finished.length ? `${v.names[w] ?? '?'} filled the point` : 'Move limit reached', outcome: { winners, text } };
+}
 
-  return {
-    toAct: [],
-    scores,
-    status,
-    outcome: { winners, text },
-  };
+/** Everyone in order: those who filled their point, then by progress. `home` = marbles in the target point. */
+export function standings(v: CCView): { seat: Seat; place: number; home: number }[] {
+  return [...v.finished, ...rankByProgress(v)].map((seat, i) => ({ seat, place: i + 1, home: targetStatus(v.board, seat, v.startPoints[seat]!, v.settings.pieces).own }));
 }
 
 export const engine: GameEngine<CCState, CCAction, CCView, CCSettings> = {
@@ -293,5 +291,5 @@ export const engine: GameEngine<CCState, CCAction, CCView, CCSettings> = {
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 420,
+  botDelayMs: 750,
 };

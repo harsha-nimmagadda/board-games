@@ -1,7 +1,11 @@
+import '@fontsource/alegreya-sans/latin-500.css';
+import '@fontsource/alegreya-sans/latin-800.css';
+import '@fontsource/marcellus/latin-400.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
-import { seatShade } from './board';
+import { planet } from './art';
 import {
   DEFAULT_SETTINGS,
   engine,
@@ -11,53 +15,43 @@ import {
   type CCState,
   type CCView,
 } from './engine';
+import { renderHero } from './hero';
+import { renderResults } from './results';
 import { createUI } from './ui';
 
-/** Home-card icon: wooden six-pointed star with coloured points and glass marbles. viewBox 0 0 100 100. */
+/** Home-card icon: a corner of the star chart. viewBox 0 0 100 100. */
 const icon = `
-  <polygon points="50,8 61,29 85,29 73,50 85,71 61,71 50,92 39,71 15,71 27,50 15,29 39,29"
-    fill="#d8b27c" stroke="#5c3317" stroke-width="3" stroke-linejoin="round"/>
-  <!-- Coloured triangle points -->
-  <polygon points="50,11 60,29 40,29" fill="#16a34a" opacity="0.55"/>
-  <polygon points="50,89 60,71 40,71" fill="#e11d48" opacity="0.55"/>
-  <polygon points="18,31 38,31 28,49" fill="#eab308" opacity="0.5"/>
-  <polygon points="82,31 62,31 72,49" fill="#2563eb" opacity="0.5"/>
-  <polygon points="18,69 38,69 28,51" fill="#8b5cf6" opacity="0.5"/>
-  <polygon points="82,69 62,69 72,51" fill="#ea580c" opacity="0.5"/>
-  <!-- Glass marbles -->
-  <circle cx="50" cy="18" r="3.4" fill="#16a34a" stroke="#14532d" stroke-width="0.9"/>
-  <circle cx="46" cy="24" r="3.4" fill="#16a34a" stroke="#14532d" stroke-width="0.9"/>
-  <circle cx="54" cy="24" r="3.4" fill="#16a34a" stroke="#14532d" stroke-width="0.9"/>
-  <circle cx="50" cy="82" r="3.4" fill="#e11d48" stroke="#881337" stroke-width="0.9"/>
-  <circle cx="46" cy="76" r="3.4" fill="#e11d48" stroke="#881337" stroke-width="0.9"/>
-  <circle cx="54" cy="76" r="3.4" fill="#e11d48" stroke="#881337" stroke-width="0.9"/>
-  <circle cx="50" cy="50" r="3.6" fill="#f8fafc" stroke="#5c3317" stroke-width="1"/>
-  <circle cx="49" cy="17" r="1" fill="#ffffff" opacity="0.85"/>
-  <circle cx="49" cy="81" r="1" fill="#ffffff" opacity="0.85"/>`;
+  <rect x="8" y="8" width="84" height="84" rx="14" fill="#101b3b"/>
+  <path d="M50 14L81 68H19zM50 86L19 32h62z" fill="#1f3168" stroke="#d9b45b" stroke-width="2.500" stroke-linejoin="round"/>
+  <path d="M34 62L42 48 58 48 66 34" stroke="#0a1129" stroke-width="7" fill="none" stroke-linejoin="round"/>
+  <path d="M34 62L42 48 58 48 66 34" stroke="#d9b45b" stroke-width="3.500" fill="none" stroke-linejoin="round"/>
+  <circle cx="42" cy="48" r="3.500" fill="#f3eedd"/><circle cx="58" cy="48" r="3.500" fill="#f3eedd"/>
+  <circle cx="34" cy="62" r="8.500" fill="#5cd0ba" stroke="#0a1129" stroke-width="2"/><path d="M34 53.500a8.500 8.500 0 0 1 0 17q5-8.500 0-17z" fill="#12604f"/>
+  <circle cx="66" cy="34" r="8.500" fill="#ee7d97" stroke="#0a1129" stroke-width="2"/><path d="M58.500 31.500h15M58.500 36.800h15" stroke="#8e2745" stroke-width="2.400"/>`;
 
 const game: GameDef<CCState, CCAction, CCView, CCSettings> = {
   id: 'chinese-checkers',
   name: 'Chinese Checkers',
-  blurb: 'Hop marbles across the wooden star to fill the opposite point first.',
+  blurb: 'Hop your marbles across the star and be first to fill the point opposite.',
   rules: [
-    'Supports 2, 3, 4, or 6 players. Each player starts with 10 marbles (or 6 for a quicker match) in one star point and races to fill the opposite point.',
-    'On your turn, step one marble to an adjacent empty hole OR chain jumps over single adjacent marbles (of any colour) into the empty hole beyond.',
-    'Marbles are never captured. Tap a marble to highlight all reachable holes, then tap a destination.',
-    'Anti-blocking rule: if opponent marbles remain inside your target point, you win once every other hole of that point is filled with your marbles.',
-    'First player to fill their target point wins (or enable Play to end to rank all players).',
+    'You start in one point of the star. Be the first to fill the point straight across, which is lit in your colour.',
+    'On your turn, move one marble. Either step into an empty hole next to it, or hop.',
+    'To hop, jump over one marble right next to yours, of any colour, into the empty hole just behind it. You can keep hopping in the same turn.',
+    'Nothing is ever captured. A player with no move at all misses the turn.',
+    'If others are still sitting in your point, you win once every other hole there is yours, as long as you hold more than half of it.',
   ],
   minPlayers: 2,
   maxPlayers: 6,
   hiddenInfo: false,
   order: 90,
-  seatColor: (seat) => seatShade(seat).main,
+  seatColor: (seat) => planet(seat).main,
   icon,
   settings: {
     defaults: DEFAULT_SETTINGS,
     parse: parseSettings,
     summary(s) {
-      const parts = [s.pieces === 6 ? '6 pieces (quick)' : '10 pieces'];
-      if (s.playToEnd) parts.push('Rank all');
+      const parts = [s.pieces === 6 ? '6 marbles (quick)' : '10 marbles'];
+      if (s.playToEnd) parts.push('Every place');
       return parts.join(' · ');
     },
     form(get, set, disabled) {
@@ -67,8 +61,8 @@ const game: GameDef<CCState, CCAction, CCView, CCSettings> = {
         segmented<10 | 6>(
           'Marbles per player',
           [
-            { value: 10, text: '10 pieces', sub: 'Classic star' },
-            { value: 6, text: '6 pieces', sub: 'Smaller points, quicker' },
+            { value: 10, text: '10 marbles', sub: 'The full game' },
+            { value: 6, text: '6 marbles', sub: 'Smaller points, quicker' },
           ],
           () => get().pieces,
           (pieces) => set({ ...get(), pieces }),
@@ -78,17 +72,24 @@ const game: GameDef<CCState, CCAction, CCView, CCSettings> = {
           'div',
           { class: 'toggles' },
           toggle(
-            'Play to rank everyone',
+            'Play for every place',
             () => get().playToEnd,
             (playToEnd) => set({ ...get(), playToEnd }),
-            { disabled, hint: 'Keep playing after 1st place until remaining seats are ranked' },
+            { disabled, hint: 'Play on after the first player finishes until everyone has a place' },
           ),
         ),
       );
     },
   },
+  tips: [
+    'Tap one of your marbles, then a glowing hole. You can also drag it there.',
+    'Hop over a marble next to you, and keep hopping if you can.',
+    'Fill the lit point on the far side to win.',
+  ],
   engine,
   createUI,
+  renderHero,
+  renderResults,
 };
 
 export default game;

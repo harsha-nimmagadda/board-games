@@ -213,6 +213,55 @@ describe('chinese checkers engine & rules', () => {
     expect(s1.finished).toEqual([]);
   });
 
+  it('does not hand out a win for one marble in a point its owner has hardly left', () => {
+    const s0 = init(players(6), DEFAULT_SETTINGS, 1);
+    const tgt = pointHoles(targetPointFor(s0.startPoints[0]!), 10);
+    const gap = tgt[9]!;
+    const outside = NEIGHBORS[gap]!.find((id) => HOLES[id]!.point === null)!;
+    const board = s0.board.slice();
+    board[gap] = -1;
+    board[holeByAxial(0, 0)!] = 3; // seat 3 moved one marble out
+    board[pointHoles(0, 10)[9]!] = -1;
+    board[outside] = 0;
+    const s1 = applyMove({ ...s0, board }, 0, { t: 'move', path: [outside, gap] })!;
+    expect(s1.over).toBe(false);
+    expect(s1.finished).toEqual([]);
+  });
+
+  it('skips a player who is shut in, and keeps each longest chain and move count', () => {
+    const s0 = init(players(2), { pieces: 6, playToEnd: false }, 1);
+    const board = new Array<number>(NUM_HOLES).fill(-1);
+    // Seat 1 fills its tip; seat 0 stands in every hole seat 1 could step or hop to
+    const home = pointHoles(3, 6);
+    home.forEach((x) => (board[x] = 1));
+    pointHoles(3, 10).slice(6).forEach((x) => (board[x] = 0));
+    const row = HOLES.filter((x) => x.point === null && x.r === -4);
+    row.forEach((x) => (board[x.id] = 0));
+    const spare = holeByAxial(0, 4)!;
+    board[spare] = 0;
+    const path = [spare, NEIGHBORS[spare]!.find((x) => board[x] === -1)!];
+    const s1 = applyMove({ ...s0, board }, 0, { t: 'move', path })!;
+    expect(s1.turn).toBe(0);
+    expect(s1.counts).toEqual([1, 0]);
+    expect(s1.best).toEqual([[], []]); // a step is not a hop
+
+    let s: CCState = init(players(2), DEFAULT_SETTINGS, 1);
+    const rng = makeRng(4);
+    for (let i = 0; i < 30; i++) {
+      const a = game.engine.bot(s, s.turn, 'hard', rng, 0)!;
+      const seat = s.turn;
+      const was = s.best[seat]!.length;
+      s = applyMove(s, seat, a)!;
+      expect(s.best[seat]!.length).toBeGreaterThanOrEqual(was);
+    }
+    expect(s.counts).toEqual([15, 15]);
+    const v = game.engine.view(s, 0);
+    expect(game.engine.parseView(v)).not.toBeNull();
+    expect(game.engine.parseView({ ...v, counts: [1] })).toBeNull();
+    expect(game.engine.parseView({ ...v, best: [[1], []] })).toBeNull();
+    expect(game.engine.parseView({ ...v, best: undefined })).toBeNull();
+  });
+
   it('supports pieces: 6 smaller points and playToEnd ranking', () => {
     const st: CCSettings = { pieces: 6, playToEnd: true };
     const s0 = init(players(3), st, 1);
