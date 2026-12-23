@@ -95,3 +95,46 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 - **No per-frame `shadowBlur`, `filter` or big gradients**, and no per-frame allocation in hot loops.
 - **Network**: views are sent after every change; keep them small (a few KB). Large ones are chunked by the transport
   but still cost time on phones.
+
+## Polish pass (started 2026-12-24)
+
+Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
+Directions, families and order: `docs/art-direction.html`.
+
+**Status**: directions and order approved 2026-12-24. Shared shell fixes come first, then Chess.
+
+**Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;
+Checkers draws after 40 moves by each side, and a move by a man resets the count; the offline cache bug is fixed in this repo only.
+
+### Shared shell fixes to do first
+
+From the reference (adapt, keep our `seatColor` hook and solo-game branch):
+- `matchScreen.ts`: "Your turn" banner (1.5 s, removed once the player moves), tab title while hidden, vibration, `my-turn` pulse;
+  `ViewSummary.quiet` and `lingerMs`; `GameDef.renderHero` / `renderResults`; `setActiveGame` (`html[data-game]`).
+- `online.ts`: patch the lobby by section, so typing in chat keeps the phone keyboard and open selects stay open when pings arrive.
+- `sfx.ts` volume plus `SampleBank`; volume slider; "2 players" instead of "2-2 players".
+- Already the same as the reference: networking, runner, registry, canvas and its performance rules.
+
+Found here:
+- `sw.template.js` deletes every cache on the origin, so opening one collection removes the offline copies of the others
+  (all collections have this line, so each repo needs the fix). Use a `bg-` prefix and delete only `bg-*` (plus our own old cache).
+- `cg.prefs.v1` and `cg.muted` are also Card Games' keys on the same origin. Move to `bg.*`, reading the old key once.
+- The status line and results sheet do not wait for the last move's animation (Carrom shots, dice). Needs a "settled" signal from the UI.
+- Canvas animations ignore reduced motion (only CSS honours it).
+- Player names appear twice: shell strip and canvas plates. Start screens put the rules above the play buttons.
+- Hard bots of Chess (1.2 s), Checkers (0.8 s), Reversi (0.55 s) and Four in a Row (0.5 s) block the page; move them to a Web Worker.
+- The page background ends in a visible seam on scrolled start screens.
+
+### Findings per game
+
+Listed under "To fix along the way" in the direction page. Rule bugs: Checkers' no-progress draw counts single plies (40 = 20 each) and
+quiet moves by men do not reset it; Tycoon's sealed bids have no hand-over screen in pass & play. Tycoon's board shape and prices match
+the commercial game and need a redesign.
+
+### What was checked (2026-12-24)
+
+- 215 tests, type check, build. Move counts match published perft values for Chess (4 positions besides the start), Checkers 8x8 and
+  10x10, Reversi; Four in a Row to depth 6. Backgammon's dice rule matched a brute-force check on 105,379 positions.
+- Every game: start, play and results at 360x640, 740x360 and 1280x800 in headless Chromium; full matches vs bots, pass & play, and
+  online between two browser contexts (moves were chosen by the bot code and submitted through the match screen). No console errors.
+- Not checked: hand play by touch for whole matches, real phones, sound, frame rate, 3+ player online.

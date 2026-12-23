@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board Games art direction</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700&family=Andika&family=Archivo:wght@500;900&family=Baloo+2:wght@600;800&family=Bodoni+Moda:wght@600;800&family=Bungee&family=El+Messiri:wght@600;700&family=Familjen+Grotesk:wght@500;700&family=Figtree:wght@400;500;600;700&family=Grandstander:wght@700;800&family=Hind:wght@500&family=Josefin+Sans:wght@600;700&family=Karla:wght@500&family=Libre+Franklin:wght@500&family=Marcellus&family=Mukta:wght@500&family=Nunito+Sans:wght@600&family=Rozha+One&family=Rubik:wght@500&family=Shrikhand&family=Work+Sans:wght@500&family=Yatra+One&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f1f3f0;--card:#fff;--ink:#1d2421;--dim:#59645e;--line:#d3d9d4;--mark:#0b6b4f;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#151a18;--card:#1e2522;--ink:#eaf0ec;--dim:#a3b0a9;--line:#34403a;--mark:#6fd3ae;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:40px 20px 80px}
+h1,h2{font-family:'Familjen Grotesk',sans-serif;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(2rem,5vw,3.2rem);margin:0 0 14px;letter-spacing:-.02em}
+h2{font-size:1.6rem;margin:56px 0 14px}
+p{max-width:68ch;margin:0 0 12px}.dim{color:var(--dim)}
+nav{display:flex;flex-wrap:wrap;gap:6px 16px;margin:20px 0 0}nav a{color:var(--mark)}
+.fam{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px 28px}
+.fam h3{margin:0 0 4px;font-size:1.05rem}.fam p{font-size:.95rem;margin:0}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:0 0 26px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.pic{display:flex;align-items:center}article svg{display:block;width:100%;height:auto}
+.txt{padding:20px 22px;min-width:0}
+.title{font-size:2rem;line-height:1.1;margin:0}
+.txt h4{margin:14px 0 3px;font-size:.95rem}
+.txt ul{margin:0;padding-left:18px;font-size:.94rem}.txt li{margin:2px 0}
+.sw{display:flex;gap:6px;margin:12px 0 6px}.sw i{width:34px;height:22px;border-radius:4px;border:1px solid var(--line)}
+.meta{font-size:.88rem;color:var(--dim);margin:10px 0 0}
+table{border-collapse:collapse;width:100%;font-size:.95rem}td,th{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.scroll{overflow-x:auto}
+@media (max-width:800px){article{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Eleven games, eleven places to play</h1>
+<p>Today every game sits on the same brown wood with the same buttons and sounds. This page proposes one setting per game, so each can later be its own app. The pictures are quick sketches of mood, colour and pieces, not final art.</p>
+<p class="dim">To reply, name the game and say keep, change or swap. Nothing here is built yet.</p>
+<nav id="nav"></nav>
+
+<h2>Families</h2>
+<div class="fam">
+<div><h3>Duel kit: Chess and Checkers</h3><p>Shares code for square picking, dragging, last move and captured pieces. The two look nothing alike.</p></div>
+<div><h3>Cross kit: Ludo and Pachisi</h3><p>Shares code for stacks of pieces, choosing between moves and stepping along a path. Dice and cowries stay separate.</p></div>
+<div><h3>On their own: the other seven</h3><p>Reversi, Four in a Row, Snakes &amp; Ladders, Chinese Checkers, Backgammon, Carrom and Tycoon import nothing from another game.</p></div>
+</div>
+
+<h2>What every game gets</h2>
+<div class="fam">
+<div><h3>Own start and results screens</h3><p>Play buttons come first and rules second. Results show the final board, why the game ended and a few real figures.</p></div>
+<div><h3>Readable moves</h3><p>Legal moves, last move, captures and dice are marked by shape as well as colour. Results wait until the last move has finished moving.</p></div>
+<div><h3>One set of player labels</h3><p>Names appear once, next to the board, with the piece they play.</p></div>
+<div><h3>Touch on small boards</h3><p>Taps snap to the nearest legal target. Crowded choices open larger.</p></div>
+<div><h3>Sound and motion</h3><p>Each game has its own sounds. Reduced motion turns travel into short fades, on the canvas too.</p></div>
+<div><h3>First match help</h3><p>Three short tips, shown once and available again from the help button.</p></div>
+</div>
+
+<h2>Directions</h2>
+<div id="games"></div>
+
+<h2>Suggested order</h2>
+<p>Shared shell fixes come first. Then pairs that share a kit, so the second is quicker. Tycoon is last because its board needs a redesign as well as new art.</p>
+<div class="scroll"><table id="order"><tr><th>Step</th><th>Game</th><th>Why here</th></tr></table></div>
+</main>
+<script>
+const R=(x,y,w,h,f,o='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" ${o}/>`;
+const C=(x,y,r,f,o='')=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${o}/>`;
+const P=(d,f,o='')=>`<path d="${d}" fill="${f}" ${o}/>`;
+const T=(x,y,s,f,font,t,o='')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${f}" font-family="${font}" ${o}>${t}</text>`;
+const N=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+const star=(x,y,r,f,k=5,q=.45,o='')=>P('M'+Array.from({length:k*2},(_,i)=>{const a=-Math.PI/2+i*Math.PI/k,s=i%2?r*q:r;return (x+Math.cos(a)*s).toFixed(1)+' '+(y+Math.sin(a)*s).toFixed(1)}).join('L')+'Z',f,o);
+const grid=(x,y,s,n,a,b)=>N(n*n,i=>R(x+(i%n)*s,y+(i/n|0)*s,s,s,((i%n)+(i/n|0))%2?a:b));
+const G=[
+{id:'chess',bg:'#cdc8b0',name:'Chess',place:'The 1962 congress',font:"'Bodoni Moda',serif",body:"'Libre Franklin'",fonts:'Bodoni Moda, Libre Franklin',c:['#f3ead6','#1f4a3d','#c9a24b','#14201c','#a8322a'],
+ idea:'A quiet tournament hall: bottle-green and cream board, brass clock, printed score sheet.',
+ feel:['Pieces are lifted and set down with a felt thud','Moves are written onto the score sheet in ink','Check is a red ring under the king and the word Check'],
+ fix:['Hard bot freezes the page for up to 1.2 s a move','Hard drew 2 of 4 test games against normal','Player chips are yellow and blue for white and black','Four buttons wrap onto two rows at 360 px'],
+ res:'The finished score sheet, signed, with the final position.',why:'Sets up the duel kit; rules already proven',
+ art(){const s=27;let o=R(0,0,400,280,'#e6dcc3')+R(0,0,400,280,'#1f4a3d','opacity=".12"')+R(24,24,s*8+16,s*8+16,'#14201c','rx="3"')+grid(32,32,s,8,'#1f4a3d','#f3ead6');
+ const pawn=(c,r,f,k)=>{const x=32+c*s+s/2,y=32+r*s;return P(`M${x-8} ${y+24}h16l-3-5c-3-3-3-6-2-8h-6c1 2 1 5-2 8z`,f,`stroke="${k}"`)+C(x,y+8,4.6,f,`stroke="${k}"`)};
+ const king=(c,r,f,k)=>{const x=32+c*s+s/2,y=32+r*s;return P(`M${x-9} ${y+25}h18l-3-6 3-9c-4-3-6 0-9 2-3-2-5-5-9-2l3 9z`,f,`stroke="${k}"`)+P(`M${x-1.4} ${y+2}h2.8v3h3v2.6h-3v4h-2.8v-4h-3v-2.6h3z`,f,`stroke="${k}" stroke-width=".7"`)};
+ o+=R(32+4*s,32+4*s,s,s,'#c9a24b','opacity=".6"')+R(32+4*s,32+6*s,s,s,'#c9a24b','opacity=".4"');
+ [[0,1],[1,1],[5,1],[6,1],[4,3]].forEach(p=>o+=pawn(p[0],p[1],'#14201c','#c9a24b'));[[0,6],[1,6],[4,4],[5,6],[6,6]].forEach(p=>o+=pawn(p[0],p[1],'#fffaf0','#14201c'));o+=king(6,0,'#14201c','#c9a24b')+king(6,7,'#fffaf0','#14201c');
+ o+=R(284,32,92,120,'#fffaf0')+T(292,48,9,'#14201c',"'Bodoni Moda'",'Score sheet')+N(6,i=>R(292,58+i*15,76,.7,'#14201c','opacity=".4"'))+T(292,69,9,'#1f3f8a','cursive','e4      e5')+T(292,84,9,'#1f3f8a','cursive','Nf3    Nc6');
+ return o+R(284,172,92,66,'#c9a24b','rx="8"')+C(308,204,17,'#fffaf0')+C(352,204,17,'#fffaf0')+P('M308 204v-12M308 204l8 5M352 204v-11M352 204l-7-6','none','stroke="#14201c" stroke-width="2"')}},
+{id:'checkers',bg:'#78c6b4',name:'Checkers',place:'The soda counter',font:"Shrikhand,serif",body:"'Nunito Sans'",fonts:'Shrikhand, Nunito Sans',c:['#d8362f','#fff6e6','#17375e','#78c6b4','#f2b33d'],
+ idea:'Bottle caps on a wipe-clean checked tablecloth. A king is a cap turned over to show a star.',
+ feel:['Caps clink, skid and stack','A multi-jump plays as one chain with a rising note','Forced captures pulse with a dashed ring'],
+ fix:['Draw rule is too quick: “40 moves” counts both sides together, and plain moves by men do not reset it','Dark player’s name is nearly unreadable','Hard bot pauses the page for up to 0.8 s'],
+ res:'Captured caps lined up on the counter, longest jump, kings made.',why:'Reuses the duel kit; fixes a rule bug',
+ art(){const s=29;let o=R(0,0,400,280,'#78c6b4')+R(18,14,s*8+20,s*8+20,'#fff6e6','rx="10"')+grid(28,24,s,8,'#d8362f','#fff6e6');
+ const cap=(c,r,f,k)=>{const x=28+c*s+s/2,y=24+r*s+s/2;return star(x,y+1.5,13.5,'#0003',18,.88)+star(x,y,13.5,f,18,.88,'stroke="#fff6e6" stroke-width="1"')+C(x,y,8.6,'none','stroke="#fff6e6" stroke-width="1.2"')+(k?star(x,y,7,'#f2b33d'):R(x-4,y-1.2,8,2.4,'#fff6e6'))};
+ [[1,0],[3,0],[5,0],[0,1],[2,1],[6,1],[3,2]].forEach(p=>o+=cap(p[0],p[1],'#17375e'));[[0,7],[2,7],[4,7],[6,7],[1,6],[5,6],[2,3]].forEach((p,i)=>o+=cap(p[0],p[1],'#8e1c18',i==6));
+ o+=C(28+4.5*s,24+1.5*s,11,'none','stroke="#17375e" stroke-width="2.5" stroke-dasharray="4 3"');
+ return o+R(312,70,50,150,'#17375e','rx="12"')+R(326,34,22,44,'#17375e','rx="5"')+R(312,120,50,48,'#fff6e6')+T(337,151,19,'#d8362f','Shrikhand','Jump','text-anchor="middle"')}},
+{id:'ludo',bg:'#bfe0e2',name:'Ludo',place:'Tin toy parade',font:"'Baloo 2',sans-serif",body:"'Baloo 2'",fonts:'Baloo 2',c:['#e4572e','#2e86ab','#f3b61f','#3a9d5d','#fdf3dc'],
+ idea:'Wind-up tin animals march round a lithographed tin board. Each colour is also an animal: rooster, whale, tortoise, elephant.',
+ feel:['Toys waddle square by square with a clockwork tick','A capture winds down and rattles back to its yard','A six pops the key and says Roll again'],
+ fix:['Tokens are plain discs told apart by colour only','When all choices are the same yard token, you still have to pick one','Dice, plates and buttons sit far apart'],
+ res:'A podium parade with captures and sixes for each player.',why:'Sets up the cross kit',
+ art(){let o=R(0,0,400,280,'#bfe0e2')+R(70,10,260,260,'#7d4a2b','rx="16"')+R(77,17,246,246,'#fdf3dc','rx="10"');const s=16.4,X=77,Y=17;
+ [[0,0,'#3a9d5d'],[9,0,'#f3b61f'],[0,9,'#e4572e'],[9,9,'#2e86ab']].forEach(([c,r,f])=>o+=R(X+c*s+4,Y+r*s+4,s*6-8,s*6-8,f,'rx="14"')+C(X+(c+3)*s,Y+(r+3)*s,33,'#fdf3dc'));
+ const cell=(c,r,f)=>R(X+c*s+.8,Y+r*s+.8,s-1.6,s-1.6,f,'rx="3" stroke="#7d4a2b" stroke-width=".6"');
+ for(let i=0;i<15;i++)for(let j=6;j<9;j++){if(i>5&&i<9)continue;o+=cell(i,j,j==7&&i>0&&i<14?(i<6?'#3a9d5d':'#2e86ab'):'#fff')+cell(j,i,j==7&&i>0&&i<14?(i<6?'#f3b61f':'#e4572e'):'#fff')}
+ o+=star(200,140,24,'#7d4a2b',8,.6);
+ const toy=(x,y,f,k)=>{let b=P(`M${x-9} ${y+7}q0-14 9-14t9 14z`,f,'stroke="#402414" stroke-width="1.2"')+C(x-5,y+8,2.6,'#402414')+C(x+5,y+8,2.6,'#402414');
+ if(k==0)b+=P(`M${x+4} ${y-6}q3-9 7-2l4 2-5 2z`,f,'stroke="#402414"')+P(`M${x+5} ${y-9}l2-4 2 4z`,'#fff');if(k==1)b+=P(`M${x-9} ${y+3}l-6-6 1 8zM${x+2} ${y-8}q3-6 6-3`,f,'stroke="#402414"');if(k==2)b+=C(x+11,y+2,4,f,'stroke="#402414"')+P(`M${x-6} ${y}h12M${x-3} ${y-5}v11M${x+3} ${y-5}v11`,'none','stroke="#402414" stroke-width=".8"');if(k==3)b+=P(`M${x+6} ${y-5}q9 0 8 12`,'none',`stroke="${f}" stroke-width="4"`)+C(x+4,y-1,4,'#fff6','stroke="#402414" stroke-width=".7"');return b};
+ [[-13,-13],[13,-13],[-13,13],[13,13]].forEach(([a,b],i)=>{o+=toy(X+3*s+a,Y+3*s+b,'#3a9d5d',2)+(i<3?toy(X+12*s+a,Y+3*s+b,'#f3b61f',3):'')+(i<2?toy(X+3*s+a,Y+12*s+b,'#e4572e',0):'')+toy(X+12*s+a,Y+12*s+b,'#2e86ab',1)});
+ o+=toy(X+6.5*s,Y+11.5*s,'#e4572e',0)+toy(X+10.5*s,Y+6.5*s,'#f3b61f',3);
+ return o+R(343,118,42,42,'#fffaf0','rx="9" stroke="#e4572e" stroke-width="4"')+N(6,i=>C(355+(i%2)*18,127+(i/2|0)*12,3.4,'#402414'))}},
+{id:'pachisi',bg:'#8d8577',name:'Pachisi',place:'The stitched cloth',font:"'Yatra One',serif",body:"Mukta",fonts:'Yatra One, Mukta',c:['#7b1e2b','#e08a1e','#24406e','#f4e4c4','#3f6b45'],
+ idea:'An embroidered cloth rolled out on a stone floor, turned wooden pieces and real cowrie shells.',
+ feel:['The cloth unrolls at the start','Shells scatter and settle one by one, then the count appears','Castles are stitched crosses that glow when safe'],
+ fix:['On a sideways phone the four player labels overlap and are cut off','“Tap to throw” is cut off at 360 px','Pieces stacked in the centre are tiny','A throw with no move passes in about a second, too quick to read'],
+ res:'Both teams’ routes sewn into the cloth, with best throws.',why:'Reuses the cross kit',
+ art(){let o=R(0,0,400,280,'#8d8577')+N(9,i=>P(`M${i*55-20} 0L${i*55-60} 280`,'none','stroke="#0001" stroke-width="2"'));const s=13.6,X=71,Y=11;
+ o+=P(`M${X+8*s-7} ${Y-6}h${3*s+14}v${8*s}h${8*s-1}v${3*s+12}h-${8*s-1}v${8*s}h-${3*s+14}v-${8*s}h-${8*s-1}v-${3*s+12}h${8*s-1}z`,'#7b1e2b','stroke="#e08a1e" stroke-width="3" stroke-dasharray="5 3"');
+ const cell=(c,r,f,x)=>{o+=R(X+c*s+.9,Y+r*s+.9,s-1.8,s-1.8,f,'rx="1.5"');if(x)o+=P(`M${X+c*s+3} ${Y+r*s+3}l${s-6} ${s-6}m0-${s-6}l-${s-6} ${s-6}`,'none','stroke="#7b1e2b" stroke-width="2"')};
+ for(let i=0;i<19;i++)for(let j=8;j<11;j++){if(i>7&&i<11)continue;const k=(j!=9&&(i==3||i==15))||(j==9&&(i==0||i==18));cell(i,j,j==9&&!k?(i<8?'#24406e':'#3f6b45'):'#f4e4c4',k);cell(j,i,j==9&&!k?(i<8?'#e08a1e':'#b8433a'):'#f4e4c4',k)}
+ o+=star(200,140,19,'#e08a1e',8,.55)+C(200,140,6,'#f4e4c4');
+ const pc=(x,y,f)=>C(x+1,y+2,7,'#0004')+C(x,y,7,f,'stroke="#f4e4c4" stroke-width="1"')+C(x,y,3.6,'none','stroke="#f4e4c4" stroke-width="1"')+C(x,y,1.3,'#f4e4c4');
+ o+=pc(X+5.5*s,Y+8.5*s,'#e08a1e')+pc(X+12.5*s,Y+10.5*s,'#24406e')+pc(X+8.5*s,Y+13.5*s,'#5a0f18')+pc(X+10.5*s,Y+4.5*s,'#3f6b45');
+ return o+[[52,218,20],[84,236,-30],[62,250,70],[102,212,10],[34,240,-60],[88,258,40]].map(([x,y,a],i)=>`<g transform="translate(${x} ${y}) rotate(${a})"><ellipse rx="10" ry="6.5" fill="#fbf0dc" stroke="#a58a63"/>${i%2?'<path d="M-7 0h14" stroke="#7a5a3a" stroke-width="2.4" stroke-dasharray="1.6 1"/>':'<ellipse rx="5" ry="2.6" fill="#e6cfa6"/>'}</g>`).join('')}},
+{id:'reversi',bg:'#f5f0e4',name:'Reversi',place:'The poster press',font:"Archivo,sans-serif",body:"Archivo",fonts:'Archivo in two weights',c:['#e8432d','#141414','#f5f0e4','#f2a900','#8d8a82'],
+ idea:'A two-ink modernist poster. Black and bone shapes on vermilion, with a tally bar that slides like a printed rule.',
+ feel:['Discs flip outward in a wave, one click per disc','Legal squares show how many discs they flip','A passed turn stamps PASS across the board'],
+ fix:['Disc icon covers the player’s name','Normal bot loses about 1 game in 8 to easy','Hard bot pauses the page for up to 0.55 s'],
+ res:'A printed poster of the final board with the lead over time.',why:'Smallest solo game; quick win',
+ art(){const s=28;let o=R(0,0,400,280,'#f5f0e4')+R(24,24,s*8+8,s*8+8,'#141414')+N(64,i=>R(28+(i%8)*s+1,28+(i/8|0)*s+1,s-2,s-2,'#e8432d'));
+ const d=(c,r,b)=>C(28+(c+.5)*s,28+(r+.5)*s,11,b?'#141414':'#f5f0e4')+(b?'':C(28+(c+.5)*s,28+(r+.5)*s,3.4,'#141414'));
+ [[3,3,0],[4,3,1],[3,4,1],[4,4,0],[5,3,1],[2,3,0],[2,4,1],[5,4,1],[3,5,1],[4,2,0],[3,2,0],[4,5,1],[5,5,0]].forEach(p=>o+=d(...p));o+=`<ellipse cx="${28+5.5*s}" cy="${28+2.5*s}" rx="4" ry="11" fill="#141414" stroke="#f5f0e4"/>`;
+ [[1,4],[2,5],[6,2]].forEach(([c,r],i)=>o+=T(28+(c+.5)*s,28+(r+.5)*s+5,14,'#141414','Archivo',i+1,'text-anchor="middle" font-weight="900"'));
+ return o+T(276,70,44,'#141414','Archivo','7','font-weight="900"')+T(276,218,44,'#e8432d','Archivo','6','font-weight="900"')+R(276,84,100,48,'#141414')+R(276,132,100,42,'#e8432d')+T(320,69,11,'#141414','Archivo','Black','font-weight="500"')+T(320,217,11,'#141414','Archivo','Bone','font-weight="500"')}},
+{id:'connect-four',bg:'#3a1f4d',name:'Four in a Row',place:'The pier booth',font:"Bungee,sans-serif",body:"Rubik",fonts:'Bungee, Rubik',c:['#0f766e','#ff6f59','#fff1cf','#3a1f4d','#ffd166'],
+ idea:'A prize booth at dusk: striped awning, bulbs, a teal cabinet, coral star tokens against cream moons.',
+ feel:['Tokens rattle down with a bounce that depends on height','Bulbs chase along the winning line','The column under your finger lights before you let go'],
+ fix:['Token icon covers the player’s name','Hard bot still lost 3 of 13 games to normal','Blue rack with red and yellow discs is too close to the commercial look'],
+ res:'A prize ticket with the winning line and move count.',why:'Short game, strong bot fix',
+ art(){let o=R(0,0,400,280,'#3a1f4d')+N(10,i=>P(`M${i*40} 0h40v26q-20 18-40 0z`,i%2?'#fff1cf':'#ff6f59'))+N(11,i=>C(i*40,50,4,'#ffd166'));const s=31,X=91,Y=66;
+ o+=R(X-10,Y-8,s*7+20,s*6+18,'#0f766e','rx="14"')+R(X-16,256,s*7+32,12,'#0a4f4a','rx="4"');const b={'3,5':1,'2,5':2,'4,5':1,'3,4':2,'4,4':1,'5,5':2,'2,4':1,'4,3':2,'3,3':1,'5,4':1,'1,5':1,'5,3':2,'6,5':1};
+ for(let r=0;r<6;r++)for(let c=0;c<7;c++){const x=X+(c+.5)*s,y=Y+(r+.5)*s,k=b[c+','+r];o+=C(x,y,12.5,k==1?'#ff6f59':k==2?'#fff1cf':'#22112f');if(k==1)o+=star(x,y,8,'#fff1cf');if(k==2)o+=P(`M${x+3} ${y-8}a8.5 8.5 0 1 0 5 11a7 7 0 0 1-5-11z`,'#3a1f4d')}
+ return o+T(48,170,15,'#ffd166','Bungee','DROP','text-anchor="middle" transform="rotate(-90 48 170)"')+star(356,150,20,'#ff6f59')+T(356,190,12,'#fff1cf','Rubik','Your turn','text-anchor="middle"')}},
+{id:'snakes-ladders',bg:'linear-gradient(#4b2e5a 50%,#2b8a9a 50%)',name:'Snakes & Ladders',place:'River to treetop',font:"Grandstander,cursive",body:"Andika",fonts:'Grandstander, Andika',c:['#1f6f5c','#f6c453','#e4633f','#dff0d8','#4b2e5a'],
+ idea:'A picture-book climb: square 1 is the river bank, 100 is a lantern in the treetops. Snakes have names and faces.',
+ feel:['The background brightens as the leader climbs','A snake swallows, wriggles and drops you with a slide whistle','The camera leans in for the last ten squares'],
+ fix:['Snakes and ladders cover many of the numbers','The longest snake breaks up into beads','Six player labels overlap on a sideways phone','Six pawns hide square 1'],
+ res:'The route drawn on the board, with biggest climb and worst bite.',why:'Family favourite, art-heavy',
+ art(){let o='<defs><linearGradient id="sl" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2b8a9a"/><stop offset=".3" stop-color="#1f6f5c"/><stop offset="1" stop-color="#4b2e5a"/></linearGradient></defs>'+R(0,0,400,280,'url(#sl)');const w=54,h=42,X=38,Y=36;
+ let nums='';const L=['#dff0d8','#cde6c4','#f4ecc8'];for(let r=0;r<5;r++)for(let c=0;c<6;c++){const n=r*6+(r%2?5-c:c)+1,x=X+c*w,y=Y+(4-r)*h;o+=R(x+1.5,y+1.5,w-3,h-3,L[(r+c)%3],'rx="8"');nums+=T(x+7,y+15,11,'#1f4a40','Grandstander',n,'font-weight="700" stroke="#fffdf0" stroke-width="3" paint-order="stroke"')}
+ o+=P('M88 226L132 106M106 232L150 112','none','stroke="#8a5a2b" stroke-width="5" stroke-linecap="round"')+N(6,i=>P(`M${92+i*7} ${212-i*19}l18 6`,'none','stroke="#8a5a2b" stroke-width="4"'));
+ o+=P('M300 66C240 80 330 120 268 138S290 190 226 216','none','stroke="#a83a1c" stroke-width="16" stroke-linecap="round"')+P('M300 66C240 80 330 120 268 138S290 190 226 216','none','stroke="#e4633f" stroke-width="12" stroke-linecap="round"')+P('M300 66C240 80 330 120 268 138S290 190 226 216','none','stroke="#f6c453" stroke-width="4" stroke-dasharray="3 12"');
+ o+=`<ellipse cx="306" cy="63" rx="15" ry="11" fill="#e4633f" stroke="#a83a1c" stroke-width="2"/>`+C(304,58,3.6,'#fff')+C(312,59,3.6,'#fff')+C(305,58,1.6,'#222')+C(313,59,1.6,'#222');
+ const p=(x,y,f)=>P(`M${x-8} ${y+12}l5-15h6l5 15z`,f,'stroke="#fff" stroke-width="1.5"')+C(x,y-6,6,f,'stroke="#fff" stroke-width="1.5"');
+ return o+nums+p(180,186,'#4b2e5a')+p(206,144,'#1c6fb0')+C(66,58,0,'none')+star(338,60,14,'#f6c453',8,.6)+N(7,i=>C(20+i*60,14+(i%2)*8,3,'#f6c453'))}},
+{id:'chinese-checkers',bg:'#101b3b',name:'Chinese Checkers',place:'The star atlas',font:"Marcellus,serif",body:"'Alegreya Sans'",fonts:'Marcellus, Alegreya Sans',c:['#101b3b','#d9b45b','#e9e4d4','#e0607e','#58c4b0'],
+ idea:'An engraved star chart in midnight enamel. Marbles are planets, and each jump draws a line of a constellation.',
+ feel:['Marbles roll and click into brass-rimmed holes','A chain of hops leaves a gold line until the next move','Your target point is lit softly'],
+ fix:['Holes are about 20 px apart on a phone, too tight for a finger','Six colours are the only way to tell players apart','“Tap a marble” text overlaps the star tip'],
+ res:'The star chart with each player’s longest hop drawn on it.',why:'Needs the new touch aim',
+ art(){let o=R(0,0,400,280,'#101b3b')+N(46,i=>C((i*83)%400,(i*47)%280,i%4?.8:1.5,'#e9e4d4','opacity=".6"'))+C(200,140,132,'none','stroke="#d9b45b" stroke-width="1"')+C(200,140,126,'none','stroke="#d9b45b" stroke-width=".5" stroke-dasharray="2 4"');
+ const s=17,h=14.7,rows=[1,2,3,4,13,12,11,10,9,10,11,12,13,4,3,2,1];const cols=['#e0607e','#58c4b0'];
+ rows.forEach((n,r)=>{for(let i=0;i<n;i++){const x=200+(i-(n-1)/2)*s,y=140+(r-8)*h;o+=C(x,y,5.6,'#0a1129','stroke="#d9b45b" stroke-width=".9"');let k=r<4?0:r>12?1:-1;if((r==3&&i==1)||(r==13&&i==2))k=-1;if(r==7&&i==4)k=0;if(r==10&&i==6)k=1;if(k>=0)o+=C(x,y,6.4,cols[k])+C(x-2,y-2,1.7,'#fff')+(k?P(`M${x-9} ${y+2}q9 5 18-4`,'none','stroke="#e9e4d4" stroke-width="1.3"'):'')}});
+ return o+P(`M${200-.5*s} ${140-5*h}L${200+.5*s} ${140-3*h}L${200-.5*s} ${140-h}`,'none','stroke="#d9b45b" stroke-width="2.4"')}},
+{id:'backgammon',bg:'#1f6e74',name:'Backgammon',place:'The inlaid table',font:"'El Messiri',serif",body:"Karla",fonts:'El Messiri, Karla',c:['#4a2318','#efe6d2','#1f6e74','#c98b3c','#1d1311'],
+ idea:'A courtyard café table inlaid with shell, walnut and teal. Star tiles frame the board.',
+ feel:['Checkers slide and knock along the wood','Dice are thrown across the board and stop on your side','Bearing off drops checkers into a tray with a count'],
+ fix:['The cube shows 64 while the text says 1','Dice show faces before you roll, so it looks already rolled','“Tap to roll” overlaps the point numbers','Point numbers are missing on phones'],
+ res:'Match score, gammon or cube explained in words, pip race chart.',why:'Dense screen; benefits from earlier lessons',
+ art(){let o=R(0,0,400,280,'#1f6e74')+N(24,i=>star(8+(i%12)*35,(i<12?9:271),9,'#efe6d2',4,.5,'opacity=".55"'))+R(26,24,348,232,'#1d1311','rx="6"')+R(34,32,332,216,'#6a3624');
+ const x=i=>40+i*24+(i>5?32:0);for(let i=0;i<12;i++){o+=P(`M${x(i)} 32h24l-12 90z`,i%2?'#efe6d2':'#1f6e74')+P(`M${x(i)} 248h24l-12-90z`,i%2?'#1f6e74':'#efe6d2')+star(x(i)+12,45,4,'#c98b3c',4,.4)+star(x(i)+12,235,4,'#c98b3c',4,.4)}
+ o+=R(186,32,28,216,'#1d1311');const k=(i,n,t,d)=>N(n,j=>{const cy=t?43+j*18:237-j*18;return C(x(i)+12,cy,10.5,d?'#1d1311':'#f7efdd',`stroke="${d?'#c98b3c':'#4a2318'}" stroke-width="1.4"`)+(d?star(x(i)+12,cy,5,'#c98b3c',4,.4):C(x(i)+12,cy,5,'none','stroke="#4a2318"'))});
+ o+=k(0,5,1,0)+k(4,3,1,1)+k(6,4,1,1)+k(11,2,1,0)+k(0,4,0,1)+k(4,3,0,0)+k(6,5,0,0)+k(11,2,0,1);
+ const die=(x,y,n,a)=>`<g transform="translate(${x} ${y}) rotate(${a})">`+R(-11,-11,22,22,'#f7efdd','rx="4"')+(n==3?C(-5,-5,2.2,'#4a2318')+C(0,0,2.2,'#4a2318')+C(5,5,2.2,'#4a2318'):C(-5,-5,2.2,'#4a2318')+C(5,5,2.2,'#4a2318')+C(5,-5,2.2,'#4a2318')+C(-5,5,2.2,'#4a2318')+C(0,0,2.2,'#4a2318'))+'</g>';
+ return o+die(270,140,5,12)+die(302,142,3,-18)+R(190,130,20,20,'#c98b3c','rx="3"')+T(200,145,13,'#1d1311','El Messiri','1','text-anchor="middle"')}},
+{id:'carrom',bg:'#375a46',name:'Carrom',place:'The Sunday club',font:"'Rozha One',serif",body:"Hind",fonts:'Rozha One, Hind',c:['#e9c98b','#5f8a6b','#2a1a12','#f7f1e3','#c1272d'],
+ idea:'A polished board under one hanging lamp in a green club room, with powder on the ply and scores in chalk.',
+ feel:['Hits sound harder when they are harder','Powder trails fade behind the striker','The pocket lights before a queen or a foul is called'],
+ fix:['The rules mention “Seat 0”, an internal name','The result text appears before the shot has finished playing','Player chips are four colours, but the teams are white and black','The hint text sits on top of the base line'],
+ res:'Chalk scoreboard, best shot replayed, queen marked.',why:'Physics and aiming need the most hands-on time',
+ art(){let o='<defs><radialGradient id="cl"><stop offset="0" stop-color="#fff3cf" stop-opacity=".75"/><stop offset="1" stop-color="#fff3cf" stop-opacity="0"/></radialGradient></defs>'+R(0,0,400,280,'#3f6650')+R(0,0,400,280,'#0002')+R(72,12,256,256,'#2a1a12','rx="8"')+R(88,28,224,224,'#e9c98b')+C(200,130,150,'url(#cl)');
+ [[98,38],[302,38],[98,242],[302,242]].forEach(([x,y])=>o+=C(x,y,11,'#120b07'));
+ o+=[[122,62,156,0],[122,218,156,0],[122,62,0,156],[278,62,0,156]].map(([x,y,w,h])=>P(`M${x} ${y}l${w} ${h}`,'none','stroke="#2a1a12" stroke-width="1.4"')+C(x,y,5,'#c1272d')+C(x+w,y+h,5,'#c1272d')).join('')+C(200,140,32,'none','stroke="#2a1a12" stroke-width="1.4"')+star(200,140,28,'#c1272d',8,.35,'opacity=".35"');
+ const m=(x,y,b)=>C(x+1,y+2,8,'#0004')+C(x,y,8,b==2?'#c1272d':b?'#2a1a12':'#f7f1e3','stroke="#2a1a12" stroke-width=".8"')+C(x,y,4.4,'none',`stroke="${b?'#f7f1e3':'#2a1a12'}" stroke-width=".9"`);
+ [[200,140,2],[184,132,1],[214,128,0],[210,156,1],[188,154,0],[150,92,0],[250,104,1],[262,178,0],[140,170,1],[276,66,1]].forEach(p=>o+=m(...p));
+ o+=P('M176 218L250 104','none','stroke="#f7f1e3" stroke-width="2" stroke-dasharray="5 5"')+C(176,218,11.5,'#f7f1e3','stroke="#5f8a6b" stroke-width="3"')+star(176,218,7,'#5f8a6b');
+ return o+T(36,120,22,'#f7f1e3','Rozha One','5','text-anchor="middle"')+T(36,136,9,'#f7f1e3','Hind','White','text-anchor="middle"')+T(364,120,22,'#f7f1e3','Rozha One','7','text-anchor="middle"')+T(364,136,9,'#f7f1e3','Hind','Black','text-anchor="middle"')}},
+{id:'tycoon',bg:'#0e5a73',name:'Tycoon',place:'Solis Bay ferry map',font:"'Josefin Sans',sans-serif",body:"'Work Sans'",fonts:'Josefin Sans, Work Sans',c:['#0e5a73','#f4a259','#f7f0df','#5b8e7d','#bc4b51'],
+ idea:'A travel-poster map of an island bay. You ride a winding ferry line through districts instead of round a square board.',
+ feel:['Boats sail between stops and leave a wake','Buildings rise on the islands as you invest','Cards arrive as postcards; money moves as counted notes'],
+ fix:['Board shape, 40 squares and prices closely match the commercial game','Street names never appear on the board, and phones hide prices too','In pass & play, “sealed” bids have no hand-over screen','Card box is mostly empty; labels are cut off with six players'],
+ res:'The bay at nightfall with each owner’s lights, and a wealth chart.',why:'Largest job: new route, prices and map',
+ art(){const path='M60 226C40 150 70 60 140 62S196 130 250 100 352 50 352 120 300 190 246 188 120 262 60 226Z';let o=R(0,0,400,280,'#0e5a73')+N(12,i=>P(`M${(i*71)%380} ${22+i*21}q8-6 16 0t16 0`,'none','stroke="#3b8299" stroke-width="2"'));
+ [['M88 128c-34-20-20-84 40-92 44 0 70 40 56 62-40 24-54 44-96 30z','#5b8e7d'],['M224 84c10-40 90-66 144-34 30 30 10 90-30 96-50 0-96-20-114-62z','#f4a259'],['M150 214c30-46 140-50 176-14 6 40-40 60-90 58s-90-14-86-44z','#bc4b51'],['M30 232c-10-40 20-70 50-62 34 10 34 60 14 80-24 10-50 6-64-18z','#e8cf8d']].forEach(([d,f])=>o+=P(d,f,'stroke="#f7f0df" stroke-width="3"'));
+ o+=P(path,'none','stroke="#f7f0df" stroke-width="9"')+P(path,'none','stroke="#0a3947" stroke-width="2" stroke-dasharray="4 5"');
+ const st=(x,y,n,p,dx=0,dy=-13)=>C(x,y,7.5,'#f7f0df','stroke="#0a3947" stroke-width="2.4"')+T(x+dx,y+dy,9.5,'#0a2a35',"'Josefin Sans'",n,'text-anchor="middle" font-weight="700" stroke="#f7f0df" stroke-width="3" paint-order="stroke"')+(p?T(x+dx,y+dy+9,8,'#0a2a35',"'Work Sans'",p,'text-anchor="middle" stroke="#f7f0df" stroke-width="3" paint-order="stroke"'):'');
+ o+=st(140,62,'Fig Terrace','180',0,-20)+st(82,98,'Mill Steps','',26,16)+st(300,72,'Lantern Row','320',0,-22)+st(352,120,'Gull Point','',-28,16)+st(246,188,'Saltworks','140',6,22)+st(154,232,'Netmakers','90',26,16)+st(60,226,'Home Pier','',4,-14);
+ const boat=(x,y,f)=>P(`M${x-13} ${y}h26l-5 9h-16z`,'#0a3947')+P(`M${x-1} ${y-2}v-17l12 15z`,f)+P(`M${x-3} ${y-2}v-14l-9 12z`,'#fff');
+ return o+boat(204,112,'#f4a259')+boat(108,250,'#bc4b51')+P('M284 98v-12l7-6 7 6v12zM300 98v-18l7-6 7 6v18z','#f7f0df','stroke="#0a3947" stroke-width="1.2"')}}];
+const li=a=>'<ul>'+a.map(x=>`<li>${x}</li>`).join('')+'</ul>';
+document.getElementById('nav').innerHTML=G.map(g=>`<a href="#${g.id}">${g.name}</a>`).join('');
+document.getElementById('games').innerHTML=G.map(g=>`<article id="${g.id}"><div class="pic" style="background:${g.bg}"><svg viewBox="0 0 400 280" role="img" aria-label="Sketch of the ${g.name} direction">${g.art()}</svg></div><div class="txt"><h3 class="title" style="font-family:${g.font}">${g.name}</h3><p><b>${g.place}.</b> ${g.idea}</p><div class="sw">${g.c.map(c=>`<i style="background:${c}" title="${c}"></i>`).join('')}</div><h4>Feel</h4>${li(g.feel)}<h4>To fix along the way</h4>${li(g.fix)}<h4>Results screen</h4><p style="font-size:.94rem;margin:0">${g.res}</p><p class="meta">Fonts: ${g.fonts} (SIL Open Font License). Art drawn in code or SVG; sounds made in code or from CC0 recordings listed in CREDITS.md.</p></div></article>`).join('');
+document.getElementById('order').innerHTML+=[['Shell','Turn banner, results hooks, lobby focus, themes, offline cache fix'],...G.map(g=>[g.name,g.why])].map((r,i)=>`<tr><td>${i}</td><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+</script>
+</body>
+</html>
