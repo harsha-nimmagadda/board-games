@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders, Chinese Checkers and Backgammon done. Carrom runs in its own session and worktree. Next: Tycoon (ask first).
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders, Chinese Checkers, Backgammon and Carrom done. Next: Tycoon (ask first).
 
 | Game | State | Kit |
 |---|---|---|
@@ -114,6 +114,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Snakes & Ladders | polished: "River to treetop" | none |
 | Chinese Checkers | polished: "The star atlas" | none |
 | Backgammon | polished: "The inlaid table" | none |
+| Carrom | polished: "The Sunday club" | none |
 | all others | old look, on the new shell | |
 
 ### How a polished game is put together (copy Chess)
@@ -140,7 +141,6 @@ Directions, families and order: `docs/art-direction.html`.
   "equal" move may be much worse. Shuffle the moves first. This made Reversi's hard bot only as good as normal.
   Four in a Row had the same fault. To vary play, keep the window open by a margin so near-best scores are exact, then choose between those.
 - A bot that searches until a deadline also needs a cap on positions: with fake timers in a test the clock never moves and the search never ends.
-- Carrom's "decisions stay fast (< 300ms)" test measures wall-clock time and fails when the computer is busy. Look at it with Carrom.
 - Four in a Row: stars and moons, not red and yellow. The cabinet's front is a cached canvas laid over the falling token. A token drops on
   release, so a finger can slide to another column. Bot matches are in `tests/connect-four-bots.test.ts`.
 - Snakes & Ladders: numbers are painted last, so nothing covers them. Players wait on a river strip under square 1. Moves queue up in
@@ -155,6 +155,11 @@ Directions, families and order: `docs/art-direction.html`.
   No doubling in a single game: any win ends it. The view carries `lastPlay`, `race` (pips after each turn), `hits` and `log` (games).
   The screen queues rolls, moves and game ends; a move with several dice is sent step by step. Timers due together can fire in either
   order, so the end of one item must not overwrite what the next has already put on the table.
+- Carrom: `settleShot` in `engine.ts` holds the rules; the bots judge their shots with it. Bot thinking is bounded by simulated steps
+  (`STEP_BUDGET`), not by time, and the tests check that. Every device replays shots itself, so `physics.ts` may only use + - * / and
+  `Math.sqrt` (sine and cosine are rounded), or browsers drift apart. `take.ts` films a shot once; `ui.ts` and the results play the film.
+  Bots wait for `restUntil` (host clock), so tests must pass a `now` that moves on, or `Infinity`. A foul costs the pieces sunk with it plus one,
+  or the side owes it (`owed`). With three players the order is 0, 1, 2, 1. Bot matches are in `tests/carrom-bots.test.ts`.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;

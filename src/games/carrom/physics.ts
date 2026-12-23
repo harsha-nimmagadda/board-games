@@ -1,6 +1,9 @@
 /**
  * Deterministic fixed-step 2D Carrom physics in normalized board coordinates [0, 1] x [0, 1].
  * Pure math, zero DOM, zero Math.random. Used by engine, bots, and UI shot replay.
+ *
+ * Online, each device replays the shot itself. Only + - * / and Math.sqrt are exact everywhere, so the simulation uses
+ * nothing else, and the sine and cosine of the aim are rounded before use. Otherwise two browsers drift apart on a break.
  */
 
 export type PieceKind = 'white' | 'black' | 'queen';
@@ -73,12 +76,16 @@ export interface SimBody {
   m: number;
   invM: number;
   pocketed: boolean;
+  /** Moving, or pushed aside, in this sub-step. Two bodies at rest need no collision check. */
+  awake: boolean;
 }
 
 export interface SimState {
   bodies: SimBody[];
   steps: number;
   anyHit: boolean;
+  /** The last sub-step ended with bodies still overlapping, so everyone has to be checked again. */
+  crowded: boolean;
   pocketedOrder: { id: number; kind: BodyKind; pocket: number }[];
 }
 
@@ -86,6 +93,9 @@ export interface StepEvents {
   moving: boolean;
   pieceHits: number;
   wallHits: number;
+  /** Speed of the hardest knock between two bodies, and against a cushion, in this step. */
+  knock: number;
+  thud: number;
   pocketed: { id: number; kind: BodyKind; pocket: number }[];
 }
 
@@ -153,13 +163,15 @@ export function localToBoardDir(vx: number, vy: number, side: Side): { x: number
   }
 }
 
+const exact = (v: number): number => Math.round(v * 1e9) / 1e9;
+
 /** Compute the striker's starting board position and unit launch direction for a strike on `side`. */
 export function strikeOriginAndDir(
   strike: StrikeInput,
   side: Side,
 ): { x: number; y: number; dx: number; dy: number } {
   const pos = localToBoardPoint(strike.x, 1 - BASELINE_OFFSET, side);
-  const dir = localToBoardDir(Math.sin(strike.angle), -Math.cos(strike.angle), side);
+  const dir = localToBoardDir(exact(Math.sin(strike.angle)), -exact(Math.cos(strike.angle)), side);
   return { x: pos.x, y: pos.y, dx: dir.x, dy: dir.y };
 }
 
@@ -262,6 +274,7 @@ export function createSim(
       m: PIECE_MASS,
       invM: 1 / PIECE_MASS,
       pocketed: false,
+      awake: false,
     });
   }
 
@@ -278,9 +291,10 @@ export function createSim(
     m: STRIKER_MASS,
     invM: 1 / STRIKER_MASS,
     pocketed: false,
+    awake: true,
   });
 
-  return { bodies, steps: 0, anyHit: false, pocketedOrder: [] };
+  return { bodies, steps: 0, anyHit: false, crowded: true, pocketedOrder: [] };
 }
 
 const clampVal = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -392,6 +406,8 @@ export function stepSim(sim: SimState): StepEvents {
   const n = bodies.length;
   let pieceHits = 0;
   let wallHits = 0;
+  let knock = 0;
+  let thud = 0;
   const pocketedNow: { id: number; kind: BodyKind; pocket: number }[] = [];
 
   for (let sub = 0; sub < SUBSTEPS; sub++) {
@@ -399,18 +415,22 @@ export function stepSim(sim: SimState): StepEvents {
     for (let i = 0; i < n; i++) {
       const b = bodies[i]!;
       if (b.pocketed) continue;
+      b.awake = b.vx !== 0 || b.vy !== 0;
+      if (!b.awake) continue;
       const x0 = b.x;
       const y0 = b.y;
-      if (b.vx !== 0 || b.vy !== 0) {
-        b.x += b.vx * SUB_DT;
-        b.y += b.vy * SUB_DT;
-      }
+      b.x += b.vx * SUB_DT;
+      b.y += b.vy * SUB_DT;
       if (checkPocketSegment(sim, b, x0, y0, pocketedNow)) continue;
+      const into = Math.max(b.x <= b.r ? -b.vx : b.x >= 1 - b.r ? b.vx : 0, b.y <= b.r ? -b.vy : b.y >= 1 - b.r ? b.vy : 0);
+      if (into > thud) thud = into;
       wallHits += clampAndReboundWall(b);
       checkPocketPoint(sim, b, pocketedNow);
     }
 
     // 2. Iterative circle-circle collision + wall-safe overlap resolution
+    const everyone = sim.crowded;
+    sim.crowded = true;
     for (let iter = 0; iter < SOLVER_ITERS; iter++) {
       let anyOverlap = false;
       for (let i = 0; i < n; i++) {
@@ -418,7 +438,7 @@ export function stepSim(sim: SimState): StepEvents {
         if (a.pocketed) continue;
         for (let j = i + 1; j < n; j++) {
           const b = bodies[j]!;
-          if (b.pocketed) continue;
+          if (b.pocketed || !(a.awake || b.awake || everyone)) continue;
           const minDist = a.r + b.r;
           const dx = b.x - a.x;
           if (dx >= minDist || dx <= -minDist) continue;
@@ -430,6 +450,8 @@ export function stepSim(sim: SimState): StepEvents {
           const dist = Math.sqrt(d2);
           const overlap = minDist - dist;
           if (overlap > 1e-7) anyOverlap = true;
+          a.awake = true;
+          b.awake = true;
 
           const nx = dist > 1e-9 ? dx / dist : 1;
           const ny = dist > 1e-9 ? dy / dist : 0;
@@ -464,22 +486,26 @@ export function stepSim(sim: SimState): StepEvents {
             b.vx += jImp * b.invM * nx;
             b.vy += jImp * b.invM * ny;
             pieceHits++;
+            if (-vn > knock) knock = -vn;
             if (a.id === -1 || b.id === -1) sim.anyHit = true;
           }
         }
       }
-      if (!anyOverlap) break;
+      if (!anyOverlap) {
+        sim.crowded = false;
+        break;
+      }
     }
 
     // 3. Final substep wall clamp, cushion guard, pocket check, and linear surface friction
     const subDecel = FRICTION_DECEL * SUB_DT;
     for (let i = 0; i < n; i++) {
       const b = bodies[i]!;
-      if (b.pocketed) continue;
+      if (b.pocketed || !b.awake) continue;
       wallHits += clampAndReboundWall(b);
       if (checkPocketPoint(sim, b, pocketedNow)) continue;
       if (b.vx !== 0 || b.vy !== 0) {
-        const spd = Math.hypot(b.vx, b.vy);
+        const spd = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
         if (spd <= subDecel) {
           b.vx = 0;
           b.vy = 0;
@@ -498,7 +524,7 @@ export function stepSim(sim: SimState): StepEvents {
     const b = bodies[i]!;
     if (b.pocketed) continue;
     if (b.vx === 0 && b.vy === 0) continue;
-    const spd = Math.hypot(b.vx, b.vy);
+    const spd = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
     if (spd <= STOP_SPEED) {
       b.vx = 0;
       b.vy = 0;
@@ -508,7 +534,7 @@ export function stepSim(sim: SimState): StepEvents {
   }
 
   sim.steps++;
-  return { moving, pieceHits, wallHits, pocketed: pocketedNow };
+  return { moving, pieceHits, wallHits, knock, thud, pocketed: pocketedNow };
 }
 
 /** Total kinetic energy of all unpocketed bodies in a simulation. */

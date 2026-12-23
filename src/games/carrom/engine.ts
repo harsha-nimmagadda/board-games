@@ -9,7 +9,7 @@ import {
   BASELINE_MIN,
   MAX_STRIKE_ANGLE,
   PIECE_R,
-  boardToLocalPoint,
+  DT,
   createInitialPieces,
   isStrikerPlacementFree,
   seatToSide,
@@ -18,6 +18,7 @@ import {
   type BodyKind,
   type PieceKind,
   type PieceSnapshot,
+  type ShotResult,
   type Side,
   type StrikeInput,
 } from './physics';
@@ -50,6 +51,15 @@ export function parseSettings(x: unknown): CarromSettings {
   };
 }
 
+/** How a shot plays on screen, in ms. The bots wait for it too, so the table never falls behind the game. */
+export const LINE_UP_MS = 620; // someone else's striker slides into place and is drawn back
+export const CALL_MS = 850; // the pocket stays lit before a foul or the queen is called
+export const RETURN_MS = 420; // pieces come back to the centre
+export const NEW_BOARD_MS = 1500; // the finished board stays before the next is set up
+const THINK_MS = 700;
+/** Boards kept for the score sheet. */
+const MAX_BOARDS = 40;
+
 export interface CarromLastShot {
   seat: Seat;
   side: Side;
@@ -57,13 +67,34 @@ export interface CarromLastShot {
   beforePieces: PieceSnapshot[];
   pocketed: BodyKind[];
   returned: PieceSnapshot[];
+  /** Pieces that came back as a penalty (part of `returned`). */
+  paid: number;
   foul: boolean;
+  /** The shooter sank their last piece before the queen was theirs, so it came back. */
+  early: boolean;
   continueTurn: boolean;
   queenEvent: 'pocketed' | 'covered' | 'returned' | null;
   boardWonBy: (0 | 1) | null;
   boardPoints: number;
   /** True when the board was ended by the no-pocket safety net (MAX_DRY_SHOTS). */
   stalemate?: boolean;
+}
+
+export interface BoardResult {
+  by: 0 | 1 | null;
+  points: number;
+  /** The side that covered the queen, whoever won. */
+  queen: 0 | 1 | null;
+}
+
+export interface BestShot {
+  seat: Seat;
+  side: Side;
+  strike: StrikeInput;
+  beforePieces: PieceSnapshot[];
+  /** Own pieces sunk, and whether the queen was among the catch. */
+  own: number;
+  queen: boolean;
 }
 
 export interface CarromState {
@@ -78,9 +109,22 @@ export interface CarromState {
   moves: number;
   /** Consecutive shots on this board with no piece pocketed. */
   dryShots: number;
+  /** Penalty pieces each side still owes, because it had none to give back. */
+  owed: [number, number];
+  /** Finished boards, for the score sheet. */
+  boards: BoardResult[];
+  best: BestShot | null;
+  /** Per seat: shots taken, own pieces sunk, fouls. */
+  shots: number[];
+  sunk: number[];
+  fouls: number[];
   over: boolean;
   winningTeam: 0 | 1 | 'draw' | null;
   settings: CarromSettings;
+  /** Place in the shooting order (see `order`). */
+  slot: number;
+  /** Host clock: bots wait until the last shot has finished on the table. */
+  restUntil: number;
   rng: number;
 }
 
@@ -91,11 +135,16 @@ export type CarromAction = {
   power: number;
 };
 
-export type CarromView = Omit<CarromState, 'rng'>;
+export type CarromView = Omit<CarromState, 'rng' | 'slot' | 'restUntil'>;
 
 /** Map seat index to team (0 = White, 1 = Black). Seats 0 & 2 are White; 1 & 3 are Black. */
 export function seatTeam(seat: Seat): 0 | 1 {
   return (seat % 2) as 0 | 1;
+}
+
+/** Who shoots when. With three players the single Black player answers every White shot, so both sides shoot equally often. */
+export function order(n: number): Seat[] {
+  return n === 3 ? [0, 1, 2, 1] : Array.from({ length: n }, (_, i) => i);
 }
 
 export function teamColor(team: 0 | 1): 'white' | 'black' {
@@ -168,9 +217,17 @@ export function init(players: PlayerInfo[], st: CarromSettings, seed: number): C
     lastShot: null,
     moves: 0,
     dryShots: 0,
+    owed: [0, 0],
+    boards: [],
+    best: null,
+    shots: players.map(() => 0),
+    sunk: players.map(() => 0),
+    fouls: players.map(() => 0),
     over: false,
     winningTeam: null,
     settings,
+    slot: 0,
+    restUntil: 0,
     rng: seed >>> 0,
   };
 }
@@ -191,7 +248,7 @@ export function parseAction(x: unknown): CarromAction | null {
 }
 
 /** Apply a strike for `seat`. Returns null if out of turn, game over, or illegal placement/parameters. */
-export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): CarromState | null {
+export function applyStrike(s: CarromState, seat: Seat, a: CarromAction, now = 0): CarromState | null {
   const n = s.names.length;
   if (s.over || seat !== s.turn || seat < 0 || seat >= n) return null;
 
@@ -201,13 +258,19 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
   const side = seatToSide(seat, n);
   if (!isStrikerPlacementFree(s.pieces, valid.x, side)) return null;
 
+  const strike: StrikeInput = { x: valid.x, angle: valid.angle, power: valid.power };
+  return settleShot(s, strike, simulateShot(s.pieces, strike, side), now);
+}
+
+/** The rules: what a shot that has come to rest means for the player whose turn it is. Also used by the bots. */
+export function settleShot(s: CarromState, strike: StrikeInput, sim: ShotResult, now = 0): CarromState {
+  const n = s.names.length;
+  const seat = s.turn;
+  const side = seatToSide(seat, n);
   const beforePieces: PieceSnapshot[] = [];
   for (const p of s.pieces) {
     if (!p.pocketed) beforePieces.push({ id: p.id, kind: p.kind, x: p.x, y: p.y });
   }
-
-  const strike: StrikeInput = { x: valid.x, angle: valid.angle, power: valid.power };
-  const sim = simulateShot(s.pieces, strike, side);
 
   const team = seatTeam(seat);
   const myColor = teamColor(team);
@@ -262,70 +325,78 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
     }
   }
 
-  // 2. Striker foul penalty: return one of shooter's pocketed pieces
+  // 2. A foul costs whatever the shooter sank with it, and one piece more. A side with none to give owes it.
+  const owed: [number, number] = [s.owed[0], s.owed[1]];
   if (foul) {
-    const retP = returnPieceToCenter(pieces, myColor);
-    if (retP) returned.push(retP);
+    for (let i = 0; i < pocketedOwn; i++) {
+      const p = returnPieceToCenter(pieces, myColor);
+      if (p) returned.push(p);
+    }
+    owed[team]++;
+  }
+  let paid = 0;
+  while (owed[team] > 0) {
+    const p = returnPieceToCenter(pieces, myColor);
+    if (!p) break;
+    returned.push(p);
+    owed[team]--;
+    paid++;
   }
 
-  // 3. Last-piece rule while queen is on the board or uncovered
+  // 3. Nobody's last piece may go before the queen is covered: it comes back.
+  let early = false;
   if (queenState !== 'covered') {
     if (countRemaining(pieces, myColor) === 0) {
-      const retLast = returnPieceToCenter(pieces, myColor);
-      if (retLast) returned.push(retLast);
+      const p = returnPieceToCenter(pieces, myColor);
+      if (p) returned.push(p);
+      early = true;
     }
     if (countRemaining(pieces, oppColor) === 0) {
-      const retOppLast = returnPieceToCenter(pieces, oppColor);
-      if (retOppLast) returned.push(retOppLast);
+      const p = returnPieceToCenter(pieces, oppColor);
+      if (p) returned.push(p);
     }
   }
 
-  // 4. Check board win
+  // 4. Has a side cleared the board?
   const remMy = countRemaining(pieces, myColor);
   const remOpp = countRemaining(pieces, oppColor);
+  const opp = (1 - team) as 0 | 1;
   let boardWonBy: (0 | 1) | null = null;
-  if (remMy === 0 && remOpp === 0) {
-    boardWonBy = foul ? ((1 - team) as 0 | 1) : team;
-  } else if (remMy === 0) {
-    boardWonBy = team;
-  } else if (remOpp === 0) {
-    boardWonBy = (1 - team) as 0 | 1;
-  }
+  if (remMy === 0) boardWonBy = team;
+  else if (remOpp === 0) boardWonBy = opp;
 
-  // 4b. Safety net: too many consecutive shots with nothing pocketed ends the board.
+  // 4b. Safety net: too many shots in a row with nothing pocketed end the board.
   const anyPocketed = pocketedKinds.some((k) => k !== 'striker');
   const dryShots = anyPocketed ? 0 : s.dryShots + 1;
   let stalemate = false;
   if (boardWonBy === null && dryShots >= MAX_DRY_SHOTS) {
     stalemate = true;
-    if (remMy !== remOpp) boardWonBy = remMy < remOpp ? team : ((1 - team) as 0 | 1);
-    else boardWonBy = queenHolder !== null ? queenHolder : 0;
+    if (remMy !== remOpp) boardWonBy = remMy < remOpp ? team : opp;
+    else if (queenState === 'covered') boardWonBy = queenHolder;
   }
+  const boardDone = boardWonBy !== null || stalemate;
 
   const teamScores: [number, number] = [s.teamScores[0], s.teamScores[1]];
   let boardPoints = 0;
   let over = false;
   let winningTeam: 0 | 1 | 'draw' | null = null;
-  let nextBoard = s.board;
-  let nextPieces = pieces;
-  let nextQueenState: QueenState = queenState;
-  let nextQueenHolder: 0 | 1 | null = queenHolder;
-  let nextDry = dryShots;
-  let nextTurn: Seat;
+  const turns = order(n);
+  let slot = s.slot;
   let continueTurn = false;
 
   if (boardWonBy !== null) {
-    const loserColor = teamColor((1 - boardWonBy) as 0 | 1);
-    const loserRem = countRemaining(pieces, loserColor);
-    const qBonus = queenState === 'covered' && queenHolder === boardWonBy ? 3 : 0;
-    boardPoints = Math.min(12, loserRem + qBonus);
+    // One point for each piece the loser has left; the winner's own leftovers after a stalemate count against it.
+    const loserRem = boardWonBy === team ? remOpp : remMy;
+    const winnerRem = boardWonBy === team ? remMy : remOpp;
+    boardPoints = loserRem - winnerRem + (queenState === 'covered' && queenHolder === boardWonBy ? 3 : 0);
     teamScores[boardWonBy] += boardPoints;
-
+  }
+  if (boardDone) {
     if (s.settings.match === 'one') {
       over = true;
-      winningTeam = boardWonBy;
+      winningTeam = boardWonBy ?? 'draw';
     } else if (s.settings.match === '25') {
-      if (teamScores[boardWonBy] >= 25) {
+      if (boardWonBy !== null && teamScores[boardWonBy] >= 25) {
         over = true;
         winningTeam = boardWonBy;
       }
@@ -333,30 +404,31 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
       over = true;
       winningTeam = teamScores[0] > teamScores[1] ? 0 : teamScores[1] > teamScores[0] ? 1 : 'draw';
     }
-
-    if (!over) {
-      nextBoard = s.board + 1;
-      nextPieces = createInitialPieces();
-      nextDry = 0;
-      nextQueenState = 'on-board';
-      nextQueenHolder = null;
-      nextTurn = (nextBoard - 1) % n;
-    } else {
-      nextTurn = s.turn;
-    }
+    if (!over) slot = s.board % turns.length;
   } else {
-    continueTurn = !foul && (pocketedOwn > 0 || queenEvent === 'pocketed');
-    nextTurn = continueTurn ? seat : (seat + 1) % n;
+    continueTurn = !foul && !early && (pocketedOwn > 0 || queenEvent === 'pocketed');
+    if (!continueTurn) slot = (s.slot + 1) % turns.length;
   }
+  const fresh = boardDone && !over;
+
+  const queenSunk = pocketedQueen && !foul;
+  const worth = (own: number, queen: boolean) => own * 2 + (queen ? 3 : 0);
+  let best = s.best;
+  if (!foul && !early && worth(pocketedOwn, queenSunk) > (best ? worth(best.own, best.queen) : 0)) {
+    best = { seat, side, strike, beforePieces, own: pocketedOwn, queen: queenSunk };
+  }
+  const add = (list: number[], by: number) => (by ? list.map((x, i) => (i === seat ? x + by : x)) : list);
+  const called = foul || queenEvent !== null || returned.length > 0;
 
   return {
     ...s,
-    pieces: nextPieces,
-    turn: nextTurn,
-    board: nextBoard,
+    pieces: fresh ? createInitialPieces() : pieces,
+    turn: over ? s.turn : turns[slot]!,
+    slot,
+    board: fresh ? s.board + 1 : s.board,
     teamScores,
-    queenState: nextQueenState,
-    queenHolder: nextQueenHolder,
+    queenState: fresh ? 'on-board' : queenState,
+    queenHolder: fresh ? null : queenHolder,
     lastShot: {
       seat,
       side,
@@ -364,7 +436,9 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
       beforePieces,
       pocketed: pocketedKinds,
       returned,
+      paid,
       foul,
+      early,
       continueTurn,
       queenEvent,
       boardWonBy,
@@ -372,28 +446,22 @@ export function applyStrike(s: CarromState, seat: Seat, a: CarromAction): Carrom
       ...(stalemate ? { stalemate: true } : {}),
     },
     moves: s.moves + 1,
-    dryShots: nextDry,
+    dryShots: fresh ? 0 : dryShots,
+    owed: fresh ? [0, 0] : owed,
+    boards: boardDone ? [...s.boards, { by: boardWonBy, points: boardPoints, queen: queenState === 'covered' ? queenHolder : null }].slice(-MAX_BOARDS) : s.boards,
+    best,
+    shots: add(s.shots, 1),
+    sunk: add(s.sunk, foul ? 0 : pocketedOwn - (early ? 1 : 0)),
+    fouls: add(s.fouls, foul ? 1 : 0),
+    restUntil: now + LINE_UP_MS + sim.steps * DT * 1000 + (called ? CALL_MS : 0) + (returned.length ? RETURN_MS : 0) + (fresh ? NEW_BOARD_MS : 0),
     over,
     winningTeam,
   };
 }
 
 export function view(s: CarromState): CarromView {
-  return {
-    names: s.names,
-    pieces: s.pieces,
-    turn: s.turn,
-    board: s.board,
-    teamScores: s.teamScores,
-    queenState: s.queenState,
-    queenHolder: s.queenHolder,
-    lastShot: s.lastShot,
-    moves: s.moves,
-    dryShots: s.dryShots,
-    over: s.over,
-    winningTeam: s.winningTeam,
-    settings: s.settings,
-  };
+  const { rng: _rng, slot: _slot, restUntil: _rest, ...v } = s;
+  return v;
 }
 
 function isValidSnapshot(p: unknown): p is PieceSnapshot {
@@ -404,6 +472,19 @@ function isValidSnapshot(p: unknown): p is PieceSnapshot {
   if (typeof p.x !== 'number' || typeof p.y !== 'number') return false;
   if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
   return p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+}
+
+/** The part of a shot a device needs to replay it. */
+function isShot(o: Record<string, unknown>, n: number): boolean {
+  if (!isInt(o.seat, 0, n - 1) || !isInt(o.side, 0, 3)) return false;
+  if (!isObj(o.strike) || !parseAction({ ...o.strike, t: 'strike' })) return false;
+  if (!Array.isArray(o.beforePieces) || o.beforePieces.length > 19) return false;
+  const seen = new Set<number>();
+  for (const p of o.beforePieces) {
+    if (!isValidSnapshot(p) || seen.has(p.id)) return false;
+    seen.add(p.id);
+  }
+  return true;
 }
 
 export function parseView(x: unknown): CarromView | null {
@@ -430,7 +511,14 @@ export function parseView(x: unknown): CarromView | null {
   if (queenState === 'on-board' && queenHolder !== null) return null;
   if (queenState !== 'on-board' && queenHolder !== 0 && queenHolder !== 1) return null;
 
-  if (x.dryShots !== undefined && !isInt(x.dryShots, 0, MAX_DRY_SHOTS)) return null;
+  if (!isInt(x.dryShots, 0, MAX_DRY_SHOTS)) return null;
+  const side = (t: unknown) => t === null || t === 0 || t === 1;
+  if (!Array.isArray(x.owed) || x.owed.length !== 2 || !x.owed.every((o) => isInt(o, 0, 1000))) return null;
+  if (!Array.isArray(x.boards) || x.boards.length > MAX_BOARDS) return null;
+  if (!x.boards.every((b) => isObj(b) && side(b.by) && side(b.queen) && isInt(b.points, 0, 12))) return null;
+  for (const list of [x.shots, x.sunk, x.fouls]) if (!Array.isArray(list) || list.length !== n || !list.every((c) => isInt(c, 0, 1e7))) return null;
+  const best = x.best;
+  if (best !== null && (!isObj(best) || !isShot(best, n) || !isInt(best.own, 0, 9) || typeof best.queen !== 'boolean')) return null;
   if (!isInt(moves, 0, 1e7) || typeof over !== 'boolean') return null;
   if (winningTeam !== null && winningTeam !== 0 && winningTeam !== 1 && winningTeam !== 'draw') return null;
   if (over && winningTeam === null) return null;
@@ -443,24 +531,18 @@ export function parseView(x: unknown): CarromView | null {
 
   if (lastShot !== null) {
     if (!isObj(lastShot)) return null;
-    if (!isInt(lastShot.seat, 0, n - 1)) return null;
-    if (lastShot.side !== 0 && lastShot.side !== 1 && lastShot.side !== 2 && lastShot.side !== 3) return null;
-    if (!parseAction({ t: 'strike', ...(isObj(lastShot.strike) ? lastShot.strike : {}) })) return null;
-    if (!Array.isArray(lastShot.beforePieces) || lastShot.beforePieces.length > 19) return null;
-    const seenIds = new Set<number>();
-    for (const bp of lastShot.beforePieces) {
-      if (!isValidSnapshot(bp) || seenIds.has(bp.id)) return null;
-      seenIds.add(bp.id);
-    }
+    if (!isShot(lastShot, n)) return null;
     if (!Array.isArray(lastShot.pocketed) || lastShot.pocketed.length > 20) return null;
     for (const pk of lastShot.pocketed) {
       if (pk !== 'white' && pk !== 'black' && pk !== 'queen' && pk !== 'striker') return null;
     }
-    if (!Array.isArray(lastShot.returned) || lastShot.returned.length > 5) return null;
+    if (!Array.isArray(lastShot.returned) || lastShot.returned.length > 19) return null;
     for (const rp of lastShot.returned) {
       if (!isValidSnapshot(rp)) return null;
     }
-    if (typeof lastShot.foul !== 'boolean' || typeof lastShot.continueTurn !== 'boolean') return null;
+    if (typeof lastShot.foul !== 'boolean' || typeof lastShot.continueTurn !== 'boolean' || typeof lastShot.early !== 'boolean') return null;
+    if (lastShot.stalemate !== undefined && typeof lastShot.stalemate !== 'boolean') return null;
+    if (!isInt(lastShot.paid, 0, 19)) return null;
     if (
       lastShot.queenEvent !== null &&
       lastShot.queenEvent !== 'pocketed' &&
@@ -476,97 +558,52 @@ export function parseView(x: unknown): CarromView | null {
   return x as unknown as CarromView;
 }
 
-function sideLabel(team: 0 | 1): string {
+export function sideName(team: 0 | 1): string {
   return team === 0 ? 'White' : 'Black';
 }
 
-export function summary(v: CarromView): ViewSummary {
-  const n = v.names.length;
-  const remWhite = countRemaining(v.pieces, 'white');
-  const remBlack = countRemaining(v.pieces, 'black');
+const points = (n: number) => `${n} point${n === 1 ? '' : 's'}`;
 
+/** Why a board ended, e.g. "White cleared the board with 4 black left and the queen: 7 points." */
+export function boardReason(v: CarromView): string {
+  const ls = v.lastShot;
+  const b = v.boards[v.boards.length - 1];
+  if (!ls || !b) return '';
+  if (b.by === null) return `${MAX_DRY_SHOTS} shots without a pocket, and level on pieces: the board is drawn.`;
+  const w = sideName(b.by);
+  if (ls.stalemate) return `${MAX_DRY_SHOTS} shots without a pocket. ${w} was ahead: ${points(b.points)}.`;
+  const queen = b.queen === b.by;
+  const left = b.points - (queen ? 3 : 0);
+  const how = seatTeam(ls.seat) === b.by ? `${w} cleared the board` : `${sideName((1 - b.by) as 0 | 1)} sank ${w}'s last piece`;
+  return `${how} with ${left} ${teamColor((1 - b.by) as 0 | 1)} left${queen ? ' and the queen' : ''}: ${points(b.points)}.`;
+}
+
+export function summary(v: CarromView): ViewSummary {
   const scores = v.names.map((_, seat) => {
     const t = seatTeam(seat);
-    if (v.settings.match === 'one' && !v.over) {
-      return `${t === 0 ? remWhite : remBlack} left`;
-    }
-    return `${v.teamScores[t]} pts`;
+    return v.settings.match === 'one' && !v.over ? `${countRemaining(v.pieces, teamColor(t))} left` : points(v.teamScores[t]);
   });
+  if (!v.over) return { toAct: [v.turn], scores, status: `${v.names[v.turn] ?? '?'}'s turn`, outcome: null };
 
-  let status: string | undefined;
-  const ls = v.lastShot;
-  if (ls) {
-    const who = v.names[ls.seat] ?? '?';
-    if (ls.boardWonBy !== null) {
-      status = ls.stalemate
-        ? `Stalemate: ${MAX_DRY_SHOTS} shots with no pocket · ${sideLabel(ls.boardWonBy)} takes the board (+${ls.boardPoints} pts)`
-        : `${sideLabel(ls.boardWonBy)} won the board (+${ls.boardPoints} pts)`;
-    } else if (ls.foul) {
-      status = `${who} pocketed the striker · foul!`;
-    } else if (ls.queenEvent === 'covered') {
-      status = `${who} covered the Queen!`;
-    } else if (ls.queenEvent === 'pocketed') {
-      status = `${who} pocketed the Queen · sink your piece to cover!`;
-    } else if (ls.queenEvent === 'returned') {
-      status = `Queen returned to centre`;
-    } else {
-      const myColor = teamColor(seatTeam(ls.seat));
-      const ownCount = ls.pocketed.filter((k) => k === myColor).length;
-      const oppCount = ls.pocketed.filter((k) => k !== myColor && k !== 'queen' && k !== 'striker').length;
-      if (ownCount > 0) {
-        status = `${who} pocketed ${ownCount} ${myColor}${ls.continueTurn ? ' · shoot again!' : ''}`;
-      } else if (oppCount > 0) {
-        status = `${who} pocketed opponent piece`;
-      } else {
-        status = `${who} missed`;
-      }
-    }
-  } else if (v.settings.match !== 'one') {
-    status = `Board ${v.board}`;
-  }
-
-  if (!v.over) {
-    return { toAct: [v.turn], scores, status, outcome: null };
-  }
-
-  if (v.winningTeam === 'draw' || v.winningTeam === null) {
-    return {
-      toAct: [],
-      scores,
-      status,
-      outcome: { winners: [], text: `Match tied ${v.teamScores[0]}–${v.teamScores[1]}` },
-    };
-  }
-
-  const winTeam = v.winningTeam;
-  const loseTeam = (1 - winTeam) as 0 | 1;
-  const winners = Array.from({ length: n }, (_, i) => i).filter((i) => seatTeam(i) === winTeam);
-  const winNames = winners.map((i) => v.names[i]!).join(' & ');
-  const text =
-    v.settings.match === 'one'
-      ? `${winNames} (${sideLabel(winTeam)}) won ${v.teamScores[winTeam]} pts`
-      : `${winNames} (${sideLabel(winTeam)}) won ${v.teamScores[winTeam]}–${v.teamScores[loseTeam]}`;
-
+  const winTeam = v.winningTeam === 0 || v.winningTeam === 1 ? v.winningTeam : null;
+  const winners = v.names.map((_, i) => i).filter((i) => seatTeam(i) === winTeam);
+  const sheet = `White ${v.teamScores[0]}, Black ${v.teamScores[1]} after ${v.board} boards.`;
   return {
     toAct: [],
     scores,
-    status,
-    outcome: { winners, text },
+    status: winTeam === null ? 'Drawn' : `${sideName(winTeam)} wins`,
+    outcome: { winners, text: v.settings.match === 'one' ? boardReason(v) : sheet },
   };
-}
-
-/** Helper for UI/tests: transform a board piece into the viewer's local coordinates. */
-export function pieceToViewer(p: { x: number; y: number }, viewerSide: Side): { x: number; y: number } {
-  return boardToLocalPoint(p.x, p.y, viewerSide);
 }
 
 export const engine: GameEngine<CarromState, CarromAction, CarromView, CarromSettings> = {
   init: (players, st, seed) => init(players, st, seed),
   parseAction,
-  apply: (s, seat, a) => applyStrike(s, seat, a),
+  apply: applyStrike,
   view: (s) => view(s),
   parseView,
   summary,
-  bot: botMove,
-  botDelayMs: 550,
+  // A bot waits until the last shot is about to come to rest on the table.
+  bot: (s, seat, level, rng, now) => (now < s.restUntil - THINK_MS ? null : botMove(s, seat, level, rng)),
+  botDelayMs: 350,
 };

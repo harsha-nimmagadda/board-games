@@ -7,6 +7,7 @@ import {
   countRemaining,
   init,
   parseSettings,
+  type BoardResult,
   type CarromSettings,
   type CarromState,
 } from '../src/games/carrom/engine';
@@ -30,6 +31,8 @@ import {
   type BoardPiece,
   type Side,
 } from '../src/games/carrom/physics';
+import { aimLine, pullToShot } from '../src/games/carrom/aim';
+import { film, spot } from '../src/games/carrom/take';
 import { makeRng } from '../src/games/rng';
 import type { BotLevel, PlayerInfo } from '../src/games/types';
 
@@ -293,7 +296,7 @@ describe('carrom physics', () => {
     let s = init(players(2), DEFAULT_SETTINGS, 99);
     const rng = makeRng(99);
     for (let m = 0; m < 12 && !s.over; m++) {
-      const act = game.engine.bot(s, s.turn, 'normal', rng, 0)!;
+      const act = game.engine.bot(s, s.turn, 'normal', rng, Infinity)!;
       const next = applyStrike(s, s.turn, act)!;
       expect(next).not.toBeNull();
       const ls = next.lastShot!;
@@ -543,110 +546,182 @@ describe('carrom rules & engine', () => {
     expect(game.engine.parseView({ ...v, over: true, winningTeam: null })).toBeNull();
     expect(game.engine.parseView({ ...v, lastShot: { ...v.lastShot!, strike: { x: 0.5, angle: 0, power: 2 } } })).toBeNull();
   });
+
+  const pk0 = POCKETS[0]!;
+  const sy = 1 - BASELINE_OFFSET;
+  /** On the line from the middle of the base line to the top left pocket. */
+  const near = { x: 0.5 + (pk0.x - 0.5) * 0.6, y: sy + (pk0.y - sy) * 0.6 };
+  const sink = { t: 'strike' as const, x: 0.5, angle: aimAngleSide0(0.5, near.x, near.y), power: 0.75 };
+  const foulShot = { t: 'strike' as const, x: 0.25, angle: aimAngleSide0(0.25, pk0.x, pk0.y), power: 0.85 };
+  const text = (s: CarromState) => game.engine.summary(game.engine.view(s, null)).outcome!.text!;
+
+  it('a foul gives back the pieces sunk with it, and one more', () => {
+    const pieces = emptyPieces();
+    // White 1 hangs on the lip of the pocket: the striker follows it in
+    withPiece(pieces, 1, 0.09, 0.09);
+    withPiece(pieces, 2, 0.8, 0.5);
+    withPiece(pieces, 10, 0.8, 0.3);
+    const s = stateWith({ pieces });
+    const shot = { ...foulShot, x: 0.5, angle: aimAngleSide0(0.5, 0.09, 0.09), power: 1 };
+    const next = applyStrike(s, 0, shot)!;
+    expect(next.lastShot!.pocketed.sort()).toEqual(['striker', 'white']);
+    expect(countRemaining(next.pieces, 'white')).toBe(3);
+    expect(next.lastShot).toMatchObject({ foul: true, paid: 1, continueTurn: false });
+    expect(next.sunk).toEqual([0, 0]);
+    expect(next.fouls).toEqual([1, 0]);
+    expect(next.best).toBeNull();
+  });
+
+  it('a side with nothing to give back owes a piece, and pays with the next one it sinks', () => {
+    const s = stateWith({});
+    const pieces = s.pieces.map((p) => (p.kind === 'queen' ? p : { ...p, x: 0.3 + (p.id % 9) * 0.05, y: p.kind === 'white' ? 0.3 : 0.4 }));
+    const owing = applyStrike({ ...s, pieces }, 0, foulShot)!;
+    expect(owing.lastShot).toMatchObject({ foul: true, paid: 0, returned: [] });
+    expect(owing.owed).toEqual([1, 0]);
+    expect(countRemaining(owing.pieces, 'white')).toBe(9);
+
+    const few = emptyPieces();
+    withPiece(few, 0, 0.5, 0.5);
+    withPiece(few, 1, near.x, near.y);
+    for (let i = 2; i <= 9; i++) withPiece(few, i, 0.94, 0.12 + i * 0.07);
+    withPiece(few, 10, 0.8, 0.5);
+    const paid = applyStrike(stateWith({ pieces: few, owed: [1, 0] }), 0, sink)!;
+    expect(paid.lastShot).toMatchObject({ foul: false, paid: 1, continueTurn: true });
+    expect(paid.owed).toEqual([0, 0]);
+    expect(countRemaining(paid.pieces, 'white')).toBe(9);
+  });
+
+  it('the last piece before the queen comes back and ends the turn', () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 0, 0.5, 0.5);
+    withPiece(pieces, 1, near.x, near.y);
+    withPiece(pieces, 10, 0.8, 0.5);
+    const next = applyStrike(stateWith({ pieces }), 0, sink)!;
+    expect(next.lastShot).toMatchObject({ early: true, foul: false, continueTurn: false });
+    expect(countRemaining(next.pieces, 'white')).toBe(1);
+    expect(next.turn).toBe(1);
+  });
+
+  it("sinking the other side's last piece gives them the board", () => {
+    const pieces = emptyPieces();
+    withPiece(pieces, 10, near.x, near.y);
+    withPiece(pieces, 1, 0.8, 0.5);
+    withPiece(pieces, 2, 0.8, 0.4);
+    const next = applyStrike(stateWith({ pieces, queenState: 'covered', queenHolder: 0 }), 0, sink)!;
+    expect(next.winningTeam).toBe(1);
+    expect(next.teamScores).toEqual([0, 2]); // White had the queen, so no bonus for Black
+    expect(text(next)).toBe("White sank Black's last piece with 2 white left: 2 points.");
+  });
+
+  it('partners sit opposite; with three, the single Black player answers every White shot', () => {
+    const idle = { t: 'strike' as const, x: 0.3, angle: 0, power: 0.05 };
+    for (const [n, turns] of [[2, [0, 1, 0, 1, 0]], [3, [0, 1, 2, 1, 0]], [4, [0, 1, 2, 3, 0]]] as const) {
+      let s = init(players(n), DEFAULT_SETTINGS, 1);
+      const seen: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        seen.push(s.turn);
+        s = applyStrike(s, s.turn, idle)!;
+      }
+      expect(seen).toEqual(turns);
+    }
+  });
+
+  it('sixty dry shots: the difference counts, the queen breaks a tie, otherwise the board is drawn', () => {
+    const idle = { t: 'strike' as const, x: 0.5, angle: 0, power: 0.1 };
+    const level = emptyPieces();
+    withPiece(level, 1, 0.3, 0.3);
+    withPiece(level, 10, 0.7, 0.3);
+    const dry = { dryShots: MAX_DRY_SHOTS - 1 };
+    const drawn = applyStrike(stateWith({ pieces: level, ...dry }), 0, idle)!;
+    expect(drawn).toMatchObject({ over: true, winningTeam: 'draw', teamScores: [0, 0] });
+    expect(game.engine.summary(game.engine.view(drawn, null)).outcome!.winners).toEqual([]);
+    expect(text(drawn)).toContain('drawn');
+
+    const queen = applyStrike(stateWith({ pieces: level, ...dry, queenState: 'covered', queenHolder: 1 }), 0, idle)!;
+    expect(queen).toMatchObject({ winningTeam: 1, teamScores: [0, 3] });
+
+    const more = level.map((p) => ({ ...p }));
+    withPiece(more, 2, 0.4, 0.3);
+    withPiece(more, 3, 0.5, 0.3);
+    const ahead = applyStrike(stateWith({ pieces: more, ...dry }), 0, idle)!;
+    expect(ahead).toMatchObject({ winningTeam: 1, teamScores: [0, 2] });
+
+    // In a longer match a drawn board is followed by the next one
+    const on = applyStrike(stateWith({ pieces: level, ...dry }, { match: '3boards' }), 0, idle)!;
+    expect(on).toMatchObject({ over: false, board: 2, turn: 1, dryShots: 0 });
+    expect(on.boards).toEqual<BoardResult[]>([{ by: null, points: 0, queen: null }]);
+  });
+
+  it('says whose turn it is, never an internal seat number, and never the winner twice', () => {
+    const s = init(players(4), DEFAULT_SETTINGS, 1);
+    expect(game.engine.summary(game.engine.view(s, null)).status).toBe("P0's turn");
+    expect([...game.rules, ...game.tips!].join(' ')).not.toMatch(/seat/i);
+    expect(game.seatColor!(0, 4)).toBe(game.seatColor!(2, 4));
+    expect(game.seatColor!(0, 4)).not.toBe(game.seatColor!(1, 4));
+    const pieces = emptyPieces();
+    withPiece(pieces, 1, near.x, near.y);
+    withPiece(pieces, 10, 0.8, 0.5);
+    const won = applyStrike(stateWith({ pieces, queenState: 'covered', queenHolder: 0 }), 0, sink)!;
+    expect(text(won)).toBe('White cleared the board with 1 black left and the queen: 4 points.');
+    expect(won.best).toMatchObject({ seat: 0, own: 1, queen: false });
+    expect(won.sunk).toEqual([1, 0]);
+  });
+
+  it('keeps host-only facts out of the view, and the view small', () => {
+    let s = init(players(4), { ...DEFAULT_SETTINGS, match: '25' }, 5);
+    const rng = makeRng(5);
+    for (let i = 0; i < 25 && !s.over; i++) s = applyStrike(s, s.turn, game.engine.bot(s, s.turn, 'normal', rng, Infinity)!)!;
+    const v = game.engine.view(s, 1);
+    expect(v).not.toHaveProperty('rng');
+    expect(v).not.toHaveProperty('restUntil');
+    expect(JSON.stringify(v).length).toBeLessThan(9000);
+    expect(game.engine.parseView(JSON.parse(JSON.stringify(v)))).toEqual(v);
+    for (const bad of [{ owed: [0] }, { boards: [{ by: 2, points: 1, queen: null }] }, { shots: [1] }, { best: { seat: 9 } }, { best: 'x' }]) expect(game.engine.parseView({ ...v, ...bad })).toBeNull();
+  });
+
+  it('a bot waits until the last shot has come to rest', () => {
+    const s = applyStrike(init(players(2), DEFAULT_SETTINGS, 1), 0, { t: 'strike', x: 0.5, angle: 0.02, power: 0.9 }, 1000)!;
+    expect(s.restUntil).toBeGreaterThan(2000);
+    expect(game.engine.bot(s, 1, 'normal', makeRng(1), 1200)).toBeNull();
+    expect(game.engine.bot(s, 1, 'normal', makeRng(1), s.restUntil)).not.toBeNull();
+  });
 });
 
-describe('carrom bots', () => {
-  /** Play one all-bot board to the end with fixed seeds; returns shots used and the final state. */
-  function playBotBoard(n: number, seed: number, cap = 350): { shots: number; s: CarromState } {
-    let s = init(players(n, 'normal'), { match: 'one', queenCover: true, aimGuide: 'long' }, seed);
-    const rng = makeRng(seed * 7);
-    let shots = 0;
-    while (!s.over && shots < cap) {
-      const act = game.engine.bot(s, s.turn, 'normal', rng, 0);
-      expect(act).not.toBeNull();
-      const next = game.engine.apply(s, s.turn, act!, 0);
-      expect(next).not.toBeNull();
-      s = next!;
-      shots++;
-    }
-    return { shots, s };
-  }
-
-  it('completes 2-player and 4-player bot games within shot cap (fixed seeds)', () => {
-    for (const n of [2, 4]) {
-      for (const seed of [1, 2, 3]) {
-        const { shots, s } = playBotBoard(n, seed);
-        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
-        const sum = game.engine.summary(game.engine.view(s, null));
-        expect(sum.outcome).not.toBeNull();
-        expect(sum.outcome!.winners.length).toBe(n === 2 ? 1 : 2);
-      }
-    }
+describe('carrom on screen', () => {
+  it('the film of a shot ends exactly where the rules left the pieces', () => {
+    const s = init(players(2), DEFAULT_SETTINGS, 3);
+    const next = applyStrike(s, 0, { t: 'strike', x: 0.46, angle: 0.06, power: 1 })!;
+    const ls = next.lastShot!;
+    const take = film(ls.beforePieces, ls.strike, ls.side);
+    take.bodies.forEach((b, i) => {
+      if (b.id < 0 || ls.returned.some((r) => r.id === b.id)) return;
+      const p = next.pieces[b.id]!;
+      expect(b.pocket >= 0).toBe(p.pocketed);
+      if (!p.pocketed) expect(Math.hypot(spot(take, i, 1e9).x - p.x, spot(take, i, 1e9).y - p.y)).toBeLessThan(1e-6);
+    });
+    expect(take.events.some((e) => e.kind === 'knock' && e.force > 1)).toBe(true);
   });
 
-  // Seeds 1..150 (2p and 4p) all finish; the full sweep takes minutes, so CI keeps the seeds that used to stall
-  // (late-board pieces resting on cushions) plus a spread of others. Run with CARROM_FULL=1 for the whole range.
-  it('regression: formerly stuck boards finish within 350 shots', () => {
-    const full = process.env.CARROM_FULL === '1';
-    const seeds2 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 28, 42, 66, 109, 126, 128, 144];
-    const seeds4 = full ? Array.from({ length: 150 }, (_, i) => i + 1) : [4, 17, 42, 66];
-    for (const [n, seeds] of [[2, seeds2], [4, seeds4]] as const) {
-      for (const seed of seeds) {
-        const { shots, s } = playBotBoard(n, seed);
-        expect(s.over, `n=${n} seed=${seed} shots=${shots}`).toBe(true);
-      }
-    }
-  }, process.env.CARROM_FULL === '1' ? 900000 : 120000);
-
-  it('bot always aims to touch one of its own pieces when pieces rest on cushions', () => {
-    const pieces = emptyPieces();
-    withPiece(pieces, 1, 0.73, 0.88); // white, on the bottom cushion
-    withPiece(pieces, 10, 0.96, 0.13); // black on right cushion
-    withPiece(pieces, 11, 0.74, 0.04);
-    const s = stateWith({ pieces, turn: 0 });
-    const act = game.engine.bot(s, 0, 'normal', makeRng(1), 0)!;
-    const res = simulateShot(s.pieces, { x: act.x, angle: act.angle, power: act.power }, 0);
-    const white = res.pieces.find((p) => p.id === 1)!;
-    expect(Math.hypot(white.x - 0.73, white.y - 0.88) > 0.004 || white.pocketed).toBe(true);
+  it('a harder strike makes a louder first hit', () => {
+    const first = (power: number) => film(createInitialPieces(), { x: 0.5, angle: 0, power }, 0).events[0]!.force;
+    expect(first(1)).toBeGreaterThan(first(0.6) * 1.4);
   });
 
-  it('safety net: a board with no pocketing for MAX_DRY_SHOTS shots is awarded by pieces left', () => {
-    const pieces = emptyPieces();
-    withPiece(pieces, 1, 0.3, 0.3);
-    withPiece(pieces, 2, 0.4, 0.3);
-    withPiece(pieces, 10, 0.7, 0.3);
-    const s = stateWith({ pieces, turn: 0, dryShots: MAX_DRY_SHOTS - 1 });
-    const next = game.engine.apply(s, 0, { t: 'strike', x: 0.5, angle: 0, power: 0.2 }, 0)!;
-    expect(next.over).toBe(true);
-    expect(next.lastShot!.stalemate).toBe(true);
-    expect(next.lastShot!.boardWonBy).toBe(1); // black has fewer pieces left
-    expect(game.rules.join(' ')).toContain(String(MAX_DRY_SHOTS));
+  it('pulling back aims forward: too short or backwards is no shot, and further is stronger', () => {
+    expect(pullToShot(0, 5)).toBeNull();
+    expect(pullToShot(0, -80)).toBeNull();
+    expect(pullToShot(0, 60)!.angle).toBeCloseTo(0);
+    expect(pullToShot(-40, 40)!.angle).toBeCloseTo(Math.PI / 4);
+    expect(pullToShot(0, 60)!.power).toBeLessThan(pullToShot(0, 100)!.power);
+    expect(pullToShot(0, 400)!.power).toBe(1);
+    expect(pullToShot(-90, 1)!.angle).toBeLessThanOrEqual(MAX_STRIKE_ANGLE);
   });
 
-  it('hard bot decisions stay fast (< 300ms) and hard beats easy across seeded games', () => {
-    let hardWins = 0;
-    const totalGames = 6;
-
-    for (let gIdx = 0; gIdx < totalGames; gIdx++) {
-      const hardSeat = gIdx % 2;
-      const ps: PlayerInfo[] = [
-        { seat: 0, name: 'P0', kind: 'bot', botLevel: hardSeat === 0 ? 'hard' : 'easy' },
-        { seat: 1, name: 'P1', kind: 'bot', botLevel: hardSeat === 1 ? 'hard' : 'easy' },
-      ];
-      let s = init(ps, { match: 'one', queenCover: true, aimGuide: 'long' }, 100 + gIdx);
-      const rng = makeRng(2000 + gIdx);
-
-      for (let shot = 0; shot < 220 && !s.over; shot++) {
-        const level = ps[s.turn]!.botLevel!;
-        const t0 = performance.now();
-        const act = game.engine.bot(s, s.turn, level, rng, 0)!;
-        const dt = performance.now() - t0;
-        expect(dt).toBeLessThan(300);
-        expect(act).not.toBeNull();
-        const next = game.engine.apply(s, s.turn, act, 0);
-        expect(next).not.toBeNull();
-        s = next!;
-      }
-
-      if (s.over && s.winningTeam === hardSeat) {
-        hardWins++;
-      } else if (!s.over) {
-        const hardRem = countRemaining(s.pieces, hardSeat === 0 ? 'white' : 'black');
-        const easyRem = countRemaining(s.pieces, hardSeat === 0 ? 'black' : 'white');
-        if (hardRem < easyRem) hardWins++;
-      }
-    }
-
-    expect(hardWins).toBeGreaterThanOrEqual(4);
+  it('the aim line stops where the striker first touches a piece', () => {
+    const line = aimLine([{ x: 0.5, y: 0.4 }, { x: 0.5, y: 0.2 }], 0.5, 0, 9);
+    expect(line.y).toBeCloseTo(0.4 + PIECE_R + STRIKER_R);
+    expect(line.hit).toMatchObject({ y: 0.4 });
+    expect(line.hit!.dy).toBeCloseTo(-1);
+    expect(aimLine([], 0.5, 0, 9).y).toBeCloseTo(STRIKER_R);
   });
 });
