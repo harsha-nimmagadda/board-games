@@ -79,6 +79,8 @@ export interface GameEngine<S, A, V, St> {
   bot(s: S, seat: Seat, level: BotLevel, rng: Rng, now: number): A | null;
   /** Thinking pause before a bot move, ms (default 600). */
   botDelayMs?: number;
+  /** Instead of `botDelayMs`: a pause that depends on what the last action has to show (a long sail, a card to read). */
+  botPauseMs?(s: S): number;
 }
 
 export interface UICtx<A, St> {

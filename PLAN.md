@@ -101,7 +101,7 @@ Budget: a mid-range phone must hold 60 fps while animating. Check with `?debug` 
 Goal: AA polish, each game ready to become its own app. Reference: the Notebook Games repo (read only). Claude only, one game at a time.
 Directions, families and order: `docs/art-direction.html`.
 
-**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders, Chinese Checkers, Backgammon and Carrom done. Next: Tycoon (ask first).
+**Status** (2026-12-24): shared shell fixes done and live. Chess, Checkers, Ludo, Pachisi, Reversi, Four in a Row, Snakes & Ladders, Chinese Checkers, Backgammon, Carrom and Tycoon done: every game is polished.
 
 | Game | State | Kit |
 |---|---|---|
@@ -115,7 +115,7 @@ Directions, families and order: `docs/art-direction.html`.
 | Chinese Checkers | polished: "The star atlas" | none |
 | Backgammon | polished: "The inlaid table" | none |
 | Carrom | polished: "The Sunday club" | none |
-| all others | old look, on the new shell | |
+| Tycoon | polished: "Solis Bay ferry map" | none |
 
 ### How a polished game is put together (copy Chess)
 
@@ -160,6 +160,12 @@ Directions, families and order: `docs/art-direction.html`.
   `Math.sqrt` (sine and cosine are rounded), or browsers drift apart. `take.ts` films a shot once; `ui.ts` and the results play the film.
   Bots wait for `restUntil` (host clock), so tests must pass a `now` that moves on, or `Infinity`. A foul costs the pieces sunk with it plus one,
   or the side owes it (`owed`). With three players the order is 0, 1, 2, 1. Bot matches are in `tests/carrom-bots.test.ts`.
+- Tycoon: 30 stops on a winding line (`ROUTE`, 5 x 6 upright, 6 x 5 on wide boards), own prices, rents and one deck of 20 postcards
+  (`board.ts`). Bids are private: the view only says who has bid and your own bid. In pass & play each bid has its own hand-over screen
+  (`auction` in `ui.ts`), and the 40 s bid clock restarts after every bid. Giving up is only allowed when the debt really cannot be raised.
+  `botPauseMs(state)` in `GameEngine` is an optional pause that depends on what the last action has to show.
+  Bots: who offers trades decides matches, so hard bots offer every 2 rounds and normal ones every 24. Without two-way swaps four hard
+  bots never finished. Hard wins about 43% of four-player matches against three normal bots. Bot matches are in `tests/tycoon-bots.test.ts`.
 - When the canvas layout changes, call `motion.clear()`, or pieces glide from their old places.
 
 **Decisions** (2026-12-24): all directions kept as drawn; Tycoon gets a new ferry-route board with its own stops and prices;
@@ -188,8 +194,8 @@ Found here:
 ### Findings per game
 
 Listed under "To fix along the way" in the direction page. Rule bugs: Checkers' no-progress draw counts single plies (40 = 20 each) and
-quiet moves by men do not reset it (fixed: 40 by each side, and any move by a man resets); Tycoon's sealed bids have no hand-over screen in pass & play. Tycoon's board shape and prices match
-the commercial game and need a redesign.
+quiet moves by men do not reset it (fixed: 40 by each side, and any move by a man resets); Tycoon's sealed bids had no hand-over screen in pass & play, and its board shape and prices matched
+the commercial game (both fixed in its polish pass).
 
 ### What was checked (2026-12-24)
 

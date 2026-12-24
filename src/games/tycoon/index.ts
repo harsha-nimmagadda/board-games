@@ -1,6 +1,13 @@
+import '@fontsource/josefin-sans/latin-600.css';
+import '@fontsource/josefin-sans/latin-700.css';
+import '@fontsource/work-sans/latin-400.css';
+import '@fontsource/work-sans/latin-600.css';
+import '@fontsource/work-sans/latin-700.css';
+import './theme.css';
 import { h } from '../../ui/dom';
 import { segmented, toggle } from '../../ui/widgets';
 import type { GameDef } from '../types';
+import { FLAGS } from './art';
 import {
   DEFAULT_SETTINGS,
   engine,
@@ -10,42 +17,37 @@ import {
   type TycoonState,
   type TycoonView,
 } from './engine';
+import { renderHero } from './hero';
+import { renderResults } from './results';
 import { createUI } from './ui';
 
-/** Home-card icon: coastal skyline tower, golden ₮ coin, and twin dice. viewBox 0 0 100 100. */
+/** Home-card icon: a sailboat on the line, a sun and an island. viewBox 0 0 100 100. */
 const icon = `
-  <rect x="10" y="10" width="80" height="80" rx="12" fill="#e2edf4" stroke="#0f172a" stroke-width="2.6"/>
-  <path d="M12 72 Q35 66 50 72 Q65 78 88 72 V88 H12 Z" fill="#0891b2" opacity="0.32"/>
-  <!-- Harbour Tower -->
-  <rect x="20" y="34" width="24" height="44" rx="3" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
-  <polygon points="32,20 18,34 46,34" fill="#ea580c" stroke="#0f172a" stroke-width="2"/>
-  <rect x="25" y="42" width="5" height="6" rx="1" fill="#fde047"/>
-  <rect x="34" y="42" width="5" height="6" rx="1" fill="#fde047"/>
-  <rect x="25" y="54" width="5" height="6" rx="1" fill="#fde047"/>
-  <rect x="34" y="54" width="5" height="6" rx="1" fill="#fde047"/>
-  <!-- Golden Currency Coin -->
-  <circle cx="67" cy="40" r="16" fill="#f59e0b" stroke="#78350f" stroke-width="2.4"/>
-  <circle cx="67" cy="40" r="11.5" fill="none" stroke="#fef3c7" stroke-width="1.4"/>
-  <text x="67" y="45" text-anchor="middle" font-size="16" font-weight="800" fill="#78350f" font-family="sans-serif">₮</text>
-  <!-- Pair of Dice -->
-  <rect x="49" y="61" width="16" height="16" rx="3.5" fill="#fdfcf7" stroke="#0f172a" stroke-width="1.8"/>
-  <circle cx="57" cy="69" r="2" fill="#dc2626"/>
-  <rect x="68" y="65" width="16" height="16" rx="3.5" fill="#fdfcf7" stroke="#0f172a" stroke-width="1.8"/>
-  <circle cx="73" cy="70" r="1.7" fill="#0f172a"/>
-  <circle cx="79" cy="76" r="1.7" fill="#0f172a"/>`;
+  <rect x="8" y="8" width="84" height="84" rx="12" fill="#f4a259"/>
+  <circle cx="66" cy="32" r="12" fill="#fff3cf"/>
+  <path d="M8 56q14-20 32-12t22 12z" fill="#5b8e7d"/>
+  <path d="M8 55h84v25a12 12 0 0 1-12 12H20A12 12 0 0 1 8 80z" fill="#0e5a73"/>
+  <path d="M8 84C30 66 48 92 92 70" fill="none" stroke="#f7f0df" stroke-width="6"/><path d="M8 84C30 66 48 92 92 70" fill="none" stroke="#0a3947" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M28 64h46l-8 13H37z" fill="#0a2a35" stroke="#f7f0df" stroke-width="2"/>
+  <path d="M33 60q-3-24 12-34 25 8 25 34z" fill="#d8434e" stroke="#f7f0df" stroke-width="2"/>
+  <circle cx="50" cy="48" r="6" fill="#f7f0df"/>`;
 
 const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
   id: 'tycoon',
   name: 'Tycoon',
-  blurb: 'Buy coastal districts, build hotels, auction deeds, and outlast your rivals.',
+  blurb: 'Buy ferry stops, build on whole islands, bid in secret and stay afloat longest.',
   rules: [
-    'Roll two dice and travel around Solis Bay. Rolling doubles grants another roll — three doubles in a row sends you to Lock-up.',
-    'Land on an unowned district, ferry, or utility to buy it at list price, or send it to a sealed-bid auction.',
-    'Own every street in a colour group to double base rent and build houses and hotels evenly.',
-    'Tap any property on the board to view its deed, mortgage for cash, or build/sell structures; trade with rivals on your turn.',
-    'Leave Lock-up by paying ₮50, using a Get-Out card, or rolling doubles within three turns.',
-    'Last solvent player wins — or highest net worth when a match time limit expires.',
+    'Roll two dice and sail the ferry line. A double gives you another turn, but the third double in a row ends in Customs.',
+    'Stop where nobody owns the place and you can buy it. If you do not, it goes to a sealed auction: everyone bids once, in secret, and the highest bid gets it.',
+    'Others pay you rent when they stop at your places. Own all three stops of an island and the rent doubles.',
+    'On a whole island you can build: a kiosk, a café, an inn and then a grand hotel. Each one raises the rent a lot.',
+    'Lighthouses earn more the more of them you own. Yards charge a multiple of the dice.',
+    'You collect $150 each time you pass Home Pier. The Coast Patrol takes you to Customs: pay $60, use a pass, or roll a double.',
+    'Trade stops and cash with anyone on your turn. Short of money? Sell buildings, or pawn a stop for half its price.',
+    'If you cannot pay even then, you are out. The last one afloat wins, or the richest when the time is up.',
   ],
+  tips: ['Tap any stop on the map to see its rent and who owns it.', 'Try to get all three stops of one island. Then you can build there.', 'Tap a player’s name to see their stops, and offer them a trade on your turn.'],
+  seatColor: (seat) => FLAGS[seat % FLAGS.length]!.color,
   minPlayers: 2,
   maxPlayers: 6,
   hiddenInfo: false,
@@ -55,12 +57,12 @@ const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
     defaults: DEFAULT_SETTINGS,
     parse: parseSettings,
     summary(s) {
-      const parts = [`₮${s.startCash} start`];
-      parts.push(s.auctions ? 'Auctions on' : 'No auctions');
-      if (s.freeParkingPot) parts.push('Plaza pot');
-      if (s.doubleOnStart) parts.push('Double Start');
-      if (!s.evenBuild) parts.push('Free build');
-      if (s.timeLimit !== 'none') parts.push(`${s.timeLimit}m limit`);
+      const parts = [`$${s.startCash} to start`];
+      parts.push(s.auctions ? 'Auctions' : 'No auctions');
+      if (s.sandbarPot) parts.push('Sandbar pot');
+      if (s.doubleHome) parts.push('Double pay at Home Pier');
+      if (!s.evenBuild) parts.push('Build anywhere');
+      if (s.timeLimit !== 'none') parts.push(`${s.timeLimit} minutes`);
       return parts.join(' · ');
     },
     form(get, set, disabled) {
@@ -70,8 +72,8 @@ const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
         segmented<1500 | 2000>(
           'Starting cash',
           [
-            { value: 1500, text: '₮1,500', sub: 'Classic' },
-            { value: 2000, text: '₮2,000', sub: 'Fast start' },
+            { value: 1500, text: '$1,500', sub: 'Normal' },
+            { value: 2000, text: '$2,000', sub: 'Quicker' },
           ],
           () => get().startCash,
           (startCash) => set({ ...get(), startCash }),
@@ -80,9 +82,9 @@ const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
         segmented<'none' | '30' | '60'>(
           'Time limit',
           [
-            { value: 'none', text: 'None', sub: 'Last standing' },
-            { value: '30', text: '30 min', sub: 'Timed' },
-            { value: '60', text: '60 min', sub: 'Extended' },
+            { value: 'none', text: 'None', sub: 'Last one afloat' },
+            { value: '30', text: '30 min', sub: 'Richest wins' },
+            { value: '60', text: '60 min', sub: 'Richest wins' },
           ],
           () => get().timeLimit,
           (timeLimit) => set({ ...get(), timeLimit }),
@@ -95,25 +97,25 @@ const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
             'Sealed-bid auctions',
             () => get().auctions,
             (auctions) => set({ ...get(), auctions }),
-            { disabled, hint: 'Declined properties go to a simultaneous sealed-bid auction' },
+            { disabled, hint: 'Stops nobody buys go to the highest secret bid' },
           ),
           toggle(
-            'Sunlit Plaza tax pot',
-            () => get().freeParkingPot,
-            (freeParkingPot) => set({ ...get(), freeParkingPot }),
-            { disabled, hint: 'Taxes and bank fines collect in a pot won on Sunlit Plaza' },
+            'Pot on the Sandbar',
+            () => get().sandbarPot,
+            (sandbarPot) => set({ ...get(), sandbarPot }),
+            { disabled, hint: 'Fees and fines go to whoever stops there next' },
           ),
           toggle(
-            'Double salary on Start',
-            () => get().doubleOnStart,
-            (doubleOnStart) => set({ ...get(), doubleOnStart }),
-            { disabled, hint: 'Landing exactly on Harbor Start pays ₮400 instead of ₮200' },
+            'Double pay at Home Pier',
+            () => get().doubleHome,
+            (doubleHome) => set({ ...get(), doubleHome }),
+            { disabled, hint: 'Stopping exactly there pays $300 instead of $150' },
           ),
           toggle(
-            'Even building rule',
+            'Build evenly',
             () => get().evenBuild,
             (evenBuild) => set({ ...get(), evenBuild }),
-            { disabled, hint: 'Houses must be built and sold evenly across a colour group' },
+            { disabled, hint: 'No stop may get two buildings ahead of the others on its island' },
           ),
         ),
       );
@@ -121,6 +123,8 @@ const game: GameDef<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
   },
   engine,
   createUI,
+  renderHero,
+  renderResults,
 };
 
 export default game;

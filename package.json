@@ -36,6 +36,8 @@
     "vitest": "^5.1.1"
   },
   "dependencies": {
+    "@fontsource/josefin-sans": "^5.3.1",
+    "@fontsource/work-sans": "^5.3.1",
     "peerjs": "1.5.5"
   }
 }

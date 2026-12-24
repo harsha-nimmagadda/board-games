@@ -111,7 +111,7 @@ export class MatchRunner<S = unknown> {
     for (const seat of sum.toAct) {
       const p = this.players[seat];
       if (!p || p.kind !== 'bot' || this.botTimers.has(seat)) continue;
-      const delay = this.game.engine.botDelayMs ?? BOT_DELAY_MS;
+      const delay = this.game.engine.botPauseMs?.(this.state) ?? this.game.engine.botDelayMs ?? BOT_DELAY_MS;
       const before = this.state;
       const run = () => {
         this.botTimers.delete(seat);

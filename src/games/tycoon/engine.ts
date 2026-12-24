@@ -1,1753 +1,804 @@
 /**
- * Tycoon: pure, deterministic property-trading board game engine (see src/games/types.ts and PLAN.md).
- * Solis Bay edition: 40 squares, 8 street groups, 4 stations, 2 utilities, Fortune & Council decks,
- * sealed-bid auctions with timer, trading, lock-up, even-build houses/hotels, mortgage & bankruptcy.
+ * Tycoon: pure, deterministic rules (see src/games/types.ts). Players sail the ferry line of Solis Bay, buy stops,
+ * put up buildings on islands they own whole, bid in sealed auctions, trade, and try to stay afloat longest.
  */
 import { makeRng, shuffle } from '../rng';
 import type { GameEngine, PlayerInfo, Seat, ViewSummary } from '../types';
 import { bool, isInt, isIntArray, isObj, pick } from '../util';
 import {
   BOARD,
-  COUNCIL_CARDS,
-  FORTUNE_CARDS,
-  GROUPS,
-  LOCKUP_FINE,
-  LOCKUP_SQ,
-  OWNABLE_SQUARES,
+  CARDS,
+  CUSTOMS,
+  DUES,
+  FINE,
+  HOME,
+  ISLANDS,
+  LEVELS,
+  LIGHTS,
+  LIGHT_RENT,
+  OWNABLE,
   SALARY,
-  START_SQ,
-  STATIONS,
-  UTILITIES,
-  getCard,
-  type DeckKind,
+  STOPS,
+  TOP_LEVEL,
+  YARDS,
+  YARD_RENT,
+  buildCost,
+  loanOf,
+  nextOf,
 } from './board';
 import { botMove } from './bot';
 
-export const AUCTION_DURATION_MS = 20_000;
-export const MAX_TRADES_PER_TURN = 8;
+/** Time for each sealed bid. It starts again after every bid, so a phone can go around the table. */
+export const BID_MS = 40_000;
+export const MAX_TRADES = 5;
+const WEALTH_MAX = 160;
 
 export interface TycoonSettings {
   startCash: 1500 | 2000;
   auctions: boolean;
-  freeParkingPot: boolean;
-  doubleOnStart: boolean;
+  sandbarPot: boolean;
+  doubleHome: boolean;
   timeLimit: 'none' | '30' | '60';
   evenBuild: boolean;
 }
 
-export const DEFAULT_SETTINGS: TycoonSettings = {
-  startCash: 1500,
-  auctions: true,
-  freeParkingPot: false,
-  doubleOnStart: false,
-  timeLimit: 'none',
-  evenBuild: true,
-};
+export const DEFAULT_SETTINGS: TycoonSettings = { startCash: 1500, auctions: true, sandbarPot: false, doubleHome: false, timeLimit: 'none', evenBuild: true };
 
 export function parseSettings(x: unknown): TycoonSettings {
   const o = isObj(x) ? x : {};
-  const startCash = o.startCash === 2000 ? 2000 : o.startCash === 1500 ? 1500 : DEFAULT_SETTINGS.startCash;
+  const d = DEFAULT_SETTINGS;
   return {
-    startCash,
-    auctions: bool(o.auctions, DEFAULT_SETTINGS.auctions),
-    freeParkingPot: bool(o.freeParkingPot, DEFAULT_SETTINGS.freeParkingPot),
-    doubleOnStart: bool(o.doubleOnStart, DEFAULT_SETTINGS.doubleOnStart),
-    timeLimit: pick(o.timeLimit, ['none', '30', '60'] as const, DEFAULT_SETTINGS.timeLimit),
-    evenBuild: bool(o.evenBuild, DEFAULT_SETTINGS.evenBuild),
+    startCash: o.startCash === 2000 ? 2000 : 1500,
+    auctions: bool(o.auctions, d.auctions),
+    sandbarPot: bool(o.sandbarPot, d.sandbarPot),
+    doubleHome: bool(o.doubleHome, d.doubleHome),
+    timeLimit: pick(o.timeLimit, ['none', '30', '60'] as const, d.timeLimit),
+    evenBuild: bool(o.evenBuild, d.evenBuild),
   };
 }
 
-export interface TradeBundle {
+export interface Bundle {
   cash: number;
-  props: number[];
+  stops: number[];
 }
-
-export interface PendingTrade {
+export interface Trade {
   from: Seat;
   to: Seat;
-  give: TradeBundle;
-  get: TradeBundle;
+  give: Bundle;
+  get: Bundle;
 }
-
-export interface PendingDebt {
+export interface Debt {
   amount: number;
-  creditor: Seat | null;
-  reason: string;
-  /** Non-null when debt is the forced 3rd-turn lock-up fine before moving. */
-  afterRoll?: number;
-  /** True when payment to bank should feed the Sunlit Plaza pot if freeParkingPot is on. */
-  toPot?: boolean;
-  /** Non-null when debt is owed equally to every other active player. */
-  eachOther?: number;
+  /** null: the harbour office. */
+  to: Seat | null;
+  why: string;
+  toPot: boolean;
+  /** Owed to every other player, this much each. */
+  each: number;
+  /** The Customs fine after a third try: then sail this far. */
+  sail: number;
 }
-
-export interface AuctionState {
-  sq: number;
-  decliner: Seat;
-  bids: (number | null)[];
-  durationMs: number;
-  remainingMs: number;
-}
-
-export interface AuctionView {
-  sq: number;
-  decliner: Seat;
-  bidsSubmitted: boolean[];
-  myBid: number | null;
-  durationMs: number;
-  remainingMs: number;
-}
-
-export interface DrawnCard {
-  deck: DeckKind;
-  id: number;
-  by: Seat;
-}
-
-export interface TycoonLastMove {
+export interface LastMove {
   seat: Seat;
-  d1: number;
-  d2: number;
   from: number;
   path: number[];
-  to: number;
-  passedStart: boolean;
-  sentToLockup: boolean;
+  /** The dice were rolled for this move (not a postcard). */
   rolled: boolean;
+  /** Taken to Customs. */
+  towed: boolean;
 }
 
-export type TycoonPhase = 'roll' | 'land' | 'auction' | 'manage' | 'trade';
-export type LandKind = 'buy' | 'card' | 'pay' | null;
+export type Phase = 'roll' | 'buy' | 'card' | 'debt' | 'auction' | 'trade' | 'manage';
 
-export interface TycoonState {
+interface Common {
   names: string[];
   cash: number[];
-  positions: number[];
-  inLockup: boolean[];
-  lockupTurns: number[];
-  bankrupt: boolean[];
-  owners: (Seat | null)[];
-  houses: number[];
-  mortgaged: boolean[];
+  pos: number[];
+  held: boolean[];
+  tries: number[];
+  out: boolean[];
+  owner: (Seat | null)[];
+  level: number[];
+  pawned: boolean[];
   pot: number;
   turn: Seat;
-  phase: TycoonPhase;
-  landKind: LandKind;
-  doublesStreak: number;
-  lastRoll: [number, number] | null;
-  lastMove: TycoonLastMove | null;
-  drawnCard: DrawnCard | null;
-  lastCard: DrawnCard | null;
-  pendingDebt: PendingDebt | null;
-  auction: AuctionState | null;
-  pendingTrade: PendingTrade | null;
-  tradesThisTurn: number;
-  log: string[];
+  phase: Phase;
+  doubles: number;
+  roll: [number, number] | null;
+  lastMove: LastMove | null;
+  /** The postcard being read, or read last. */
+  card: number | null;
+  debt: Debt | null;
+  trade: Trade | null;
+  trades: number;
+  /** What the last action did, in words. */
+  say: string[];
+  /** Counts boat moves; `turns` counts turns. */
   moves: number;
-  turnCount: number;
+  turns: number;
+  /** Net worth of everyone after each round. */
+  wealth: number[][];
+  rentIn: number[];
   over: boolean;
   winners: Seat[];
-  endReason: 'elimination' | 'time' | null;
-  timeLimitMs: number | null;
-  timeRemainingMs: number | null;
+  endReason: 'afloat' | 'time' | null;
+  timeLeftMs: number | null;
   settings: TycoonSettings;
-  // Server-only fields
+}
+
+export interface TycoonState extends Common {
+  auction: { stop: number; by: Seat; bids: (number | null)[]; leftMs: number } | null;
   rng: number;
-  fortuneDeck: number[];
-  councilDeck: number[];
-  heldGetOutFortune: Seat | null;
-  heldGetOutCouncil: Seat | null;
+  deck: number[];
+  /** Who holds each of the two harbour passes: card id to seat. */
+  passes: { card: number; seat: Seat }[];
   lastTickAt: number;
+  /** How long the last action takes to show, ms; bots wait for it. */
+  pace: number;
+  /** Turn number of each seat's last trade offer, so bots do not nag. */
+  lastOffer: number[];
 }
 
-export interface TycoonView {
-  names: string[];
-  cash: number[];
-  positions: number[];
-  inLockup: boolean[];
-  lockupTurns: number[];
-  getOutCards: number[];
-  bankrupt: boolean[];
-  owners: (Seat | null)[];
-  houses: number[];
-  mortgaged: boolean[];
-  pot: number;
-  turn: Seat;
-  phase: TycoonPhase;
-  landKind: LandKind;
-  doublesStreak: number;
-  lastRoll: [number, number] | null;
-  lastMove: TycoonLastMove | null;
-  drawnCard: DrawnCard | null;
-  lastCard: DrawnCard | null;
-  pendingDebt: PendingDebt | null;
-  auction: AuctionView | null;
-  pendingTrade: PendingTrade | null;
-  tradesThisTurn: number;
-  log: string[];
-  moves: number;
-  turnCount: number;
-  over: boolean;
-  winners: Seat[];
-  endReason: 'elimination' | 'time' | null;
-  timeLimitMs: number | null;
-  timeRemainingMs: number | null;
-  settings: TycoonSettings;
+export interface TycoonView extends Common {
+  auction: { stop: number; by: Seat; done: boolean[]; mine: number | null; leftMs: number } | null;
+  passes: number[];
 }
 
 export type TycoonAction =
-  | { t: 'roll' }
-  | { t: 'payFine' }
-  | { t: 'useCard' }
-  | { t: 'buy' }
-  | { t: 'decline' }
+  | { t: 'roll' | 'fine' | 'pass' | 'buy' | 'decline' | 'card' | 'pay' | 'quit' | 'end' }
   | { t: 'bid'; amount: number }
-  | { t: 'card' }
-  | { t: 'pay' }
-  | { t: 'bankrupt' }
-  | { t: 'build'; sq: number }
-  | { t: 'sell'; sq: number }
-  | { t: 'mortgage'; sq: number }
-  | { t: 'unmortgage'; sq: number }
-  | { t: 'propose'; to: Seat; give: TradeBundle; get: TradeBundle }
-  | { t: 'respond'; accept: boolean }
-  | { t: 'end' };
+  | { t: 'build' | 'sell' | 'pawn' | 'redeem'; stop: number }
+  | { t: 'offer'; to: Seat; give: Bundle; get: Bundle }
+  | { t: 'answer'; yes: boolean };
 
-// ---------- Rule helpers (shared by engine, bot, and UI) ----------
+// ---------- Rules shared by the engine, the bots and the screen ----------
 
-export function unmortgageCost(sq: number): number {
-  const m = BOARD[sq]?.mortgage ?? 0;
-  return Math.ceil(m * 1.1);
+type Holdings = Pick<Common, 'owner' | 'level' | 'pawned'>;
+
+export const money = (n: number): string => `$${n.toLocaleString('en-US')}`;
+export const redeemCost = (stop: number): number => Math.ceil(loanOf(stop) * 1.1);
+export const ownsIsland = (owner: readonly (Seat | null)[], seat: Seat, island: number): boolean => ISLANDS[island]!.stops.every((i) => owner[i] === seat);
+const mates = (stop: number): readonly number[] => {
+  const g = BOARD[stop]?.island;
+  return g === undefined ? [] : ISLANDS[g]!.stops;
+};
+const count = (owner: readonly (Seat | null)[], seat: Seat, list: readonly number[]): number => list.reduce((n, i) => n + (owner[i] === seat ? 1 : 0), 0);
+
+export function rentAt(s: Holdings, stop: number, dice: number, card = false): number {
+  const def = BOARD[stop]!;
+  const o = s.owner[stop];
+  if (o === null || o === undefined || s.pawned[stop]) return 0;
+  if (def.kind === 'light') return LIGHT_RENT[count(s.owner, o, LIGHTS) - 1]! * (card ? 2 : 1);
+  if (def.kind === 'yard') return dice * (card ? YARD_RENT[1] : YARD_RENT[count(s.owner, o, YARDS) - 1]!);
+  const lv = s.level[stop]!;
+  return lv ? def.rents![lv]! : def.rents![0]! * (ownsIsland(s.owner, o, def.island!) ? 2 : 1);
 }
 
-export function ownsGroup(owners: readonly (Seat | null)[], seat: Seat, group: number): boolean {
-  const g = GROUPS[group];
-  if (!g) return false;
-  return g.squares.every((id) => owners[id] === seat);
+export function canBuild(s: Holdings & Pick<Common, 'cash' | 'settings'>, seat: Seat, stop: number): boolean {
+  const g = BOARD[stop]?.island;
+  if (g === undefined || !ownsIsland(s.owner, seat, g) || s.level[stop]! >= TOP_LEVEL || s.cash[seat]! < buildCost(stop)) return false;
+  if (mates(stop).some((i) => s.pawned[i])) return false;
+  return !s.settings.evenBuild || mates(stop).every((i) => s.level[i]! >= s.level[stop]!);
 }
 
-export function groupHasHouses(houses: readonly number[], group: number): boolean {
-  const g = GROUPS[group];
-  if (!g) return false;
-  return g.squares.some((id) => (houses[id] ?? 0) > 0);
+export function canSell(s: Holdings & Pick<Common, 'settings'>, seat: Seat, stop: number): boolean {
+  if (s.owner[stop] !== seat || !s.level[stop]) return false;
+  return !s.settings.evenBuild || mates(stop).every((i) => s.level[i]! <= s.level[stop]!);
 }
 
-export function groupHasMortgaged(mortgaged: readonly boolean[], group: number): boolean {
-  const g = GROUPS[group];
-  if (!g) return false;
-  return g.squares.some((id) => !!mortgaged[id]);
+/** Stops with buildings on their island cannot be pawned or traded. */
+export const isClear = (s: Pick<Common, 'owner' | 'level'>, seat: Seat, stop: number): boolean => s.owner[stop] === seat && !mates(stop).some((i) => s.level[i]);
+export const canPawn = (s: Holdings, seat: Seat, stop: number): boolean => isClear(s, seat, stop) && !s.pawned[stop];
+export const canRedeem = (s: Holdings & Pick<Common, 'cash'>, seat: Seat, stop: number): boolean => s.owner[stop] === seat && !!s.pawned[stop] && s.cash[seat]! >= redeemCost(stop);
+
+/** The most cash a seat could raise by selling every building and pawning every stop. */
+export function canRaise(s: Holdings & Pick<Common, 'cash'>, seat: Seat): number {
+  return OWNABLE.reduce((n, i) => (s.owner[i] === seat ? n + (s.level[i]! * buildCost(i)) / 2 + (s.pawned[i] ? 0 : loanOf(i)) : n), s.cash[seat]!);
 }
 
-export function calcRent(
-  s: Pick<TycoonView, 'owners' | 'houses' | 'mortgaged' | 'bankrupt' | 'lastRoll'>,
-  sq: number,
-  opts: { diceTotal?: number; cardMult?: number } = {},
-): number {
-  const def = BOARD[sq];
-  if (!def) return 0;
-  const owner = s.owners[sq];
-  if (owner === null || owner === undefined || s.bankrupt[owner] || s.mortgaged[sq]) return 0;
-
-  if (def.kind === 'street') {
-    const h = s.houses[sq] ?? 0;
-    const rents = def.rents!;
-    if (h > 0) return rents[h]!;
-    return ownsGroup(s.owners, owner, def.group!) ? rents[0] * 2 : rents[0];
-  }
-
-  if (def.kind === 'station') {
-    let count = 0;
-    for (const st of STATIONS) if (s.owners[st] === owner) count++;
-    const base = 25 * (1 << Math.max(0, count - 1));
-    return base * (opts.cardMult ?? 1);
-  }
-
-  if (def.kind === 'utility') {
-    const roll = opts.diceTotal ?? (s.lastRoll ? s.lastRoll[0] + s.lastRoll[1] : 7);
-    if (opts.cardMult) return roll * opts.cardMult;
-    let count = 0;
-    for (const u of UTILITIES) if (s.owners[u] === owner) count++;
-    return roll * (count >= 2 ? 10 : 4);
-  }
-
-  return 0;
+export function netWorth(s: Holdings & Pick<Common, 'cash' | 'out'>, seat: Seat): number {
+  if (s.out[seat]) return 0;
+  return OWNABLE.reduce((n, i) => (s.owner[i] === seat ? n + (s.pawned[i] ? loanOf(i) : BOARD[i]!.price!) + s.level[i]! * buildCost(i) : n), s.cash[seat]!);
 }
 
-export function canBuild(
-  s: Pick<TycoonView, 'owners' | 'houses' | 'mortgaged' | 'cash' | 'settings'>,
-  seat: Seat,
-  sq: number,
-): boolean {
-  const def = BOARD[sq];
-  if (!def || def.kind !== 'street' || def.group === undefined || def.houseCost === undefined) return false;
-  if (s.owners[sq] !== seat) return false;
-  if ((s.houses[sq] ?? 0) >= 5) return false;
-  if ((s.cash[seat] ?? 0) < def.houseCost) return false;
-  if (!ownsGroup(s.owners, seat, def.group)) return false;
-  if (groupHasMortgaged(s.mortgaged, def.group)) return false;
-  if (s.settings.evenBuild) {
-    const minH = Math.min(...GROUPS[def.group]!.squares.map((id) => s.houses[id] ?? 0));
-    if ((s.houses[sq] ?? 0) !== minH) return false;
-  }
-  return true;
-}
+// ---------- Changing a private copy of the state ----------
 
-export function canSellHouse(
-  s: Pick<TycoonView, 'owners' | 'houses' | 'settings'>,
-  seat: Seat,
-  sq: number,
-): boolean {
-  const def = BOARD[sq];
-  if (!def || def.kind !== 'street' || def.group === undefined) return false;
-  if (s.owners[sq] !== seat) return false;
-  const h = s.houses[sq] ?? 0;
-  if (h <= 0) return false;
-  if (s.settings.evenBuild) {
-    const maxH = Math.max(...GROUPS[def.group]!.squares.map((id) => s.houses[id] ?? 0));
-    if (h !== maxH) return false;
-  }
-  return true;
-}
-
-export function canMortgage(
-  s: Pick<TycoonView, 'owners' | 'houses' | 'mortgaged'>,
-  seat: Seat,
-  sq: number,
-): boolean {
-  const def = BOARD[sq];
-  if (!def || def.mortgage === undefined) return false;
-  if (s.owners[sq] !== seat || s.mortgaged[sq]) return false;
-  if (def.kind === 'street' && def.group !== undefined && groupHasHouses(s.houses, def.group)) return false;
-  return true;
-}
-
-export function canUnmortgage(
-  s: Pick<TycoonView, 'owners' | 'mortgaged' | 'cash'>,
-  seat: Seat,
-  sq: number,
-): boolean {
-  const def = BOARD[sq];
-  if (!def || def.mortgage === undefined) return false;
-  if (s.owners[sq] !== seat || !s.mortgaged[sq]) return false;
-  return (s.cash[seat] ?? 0) >= unmortgageCost(sq);
-}
-
-export function canTradeProp(
-  s: Pick<TycoonView, 'owners' | 'houses'>,
-  seat: Seat,
-  sq: number,
-): boolean {
-  const def = BOARD[sq];
-  if (!def || def.price === undefined) return false;
-  if (s.owners[sq] !== seat) return false;
-  if (def.kind === 'street' && def.group !== undefined && groupHasHouses(s.houses, def.group)) return false;
-  return true;
-}
-
-export function maxLiquidatable(
-  s: Pick<TycoonView, 'cash' | 'owners' | 'houses' | 'mortgaged'>,
-  seat: Seat,
-): number {
-  let total = s.cash[seat] ?? 0;
-  for (const sq of OWNABLE_SQUARES) {
-    if (s.owners[sq] !== seat) continue;
-    const def = BOARD[sq]!;
-    const h = s.houses[sq] ?? 0;
-    if (h > 0 && def.houseCost) total += h * Math.floor(def.houseCost / 2);
-    if (!s.mortgaged[sq] && def.mortgage) total += def.mortgage;
-  }
-  return total;
-}
-
-export function netWorth(
-  s: Pick<TycoonView, 'cash' | 'owners' | 'houses' | 'mortgaged' | 'bankrupt'>,
-  seat: Seat,
-): number {
-  if (s.bankrupt[seat]) return 0;
-  let total = s.cash[seat] ?? 0;
-  for (const sq of OWNABLE_SQUARES) {
-    if (s.owners[sq] !== seat) continue;
-    const def = BOARD[sq]!;
-    total += s.mortgaged[sq] ? (def.mortgage ?? 0) : (def.price ?? 0);
-    const h = s.houses[sq] ?? 0;
-    if (h > 0 && def.houseCost) total += h * def.houseCost;
-  }
-  return total;
-}
-
-export function getOutCardCount(s: Pick<TycoonState, 'heldGetOutFortune' | 'heldGetOutCouncil'>, seat: Seat): number {
-  return (s.heldGetOutFortune === seat ? 1 : 0) + (s.heldGetOutCouncil === seat ? 1 : 0);
-}
-
-// ---------- Internal state helpers ----------
-
-function pushLog(log: string[], msg: string): string[] {
-  const next = log.slice(-5);
-  next.push(msg);
-  return next;
-}
-
-function activeSeats(bankrupt: readonly boolean[]): Seat[] {
-  const out: Seat[] = [];
-  for (let i = 0; i < bankrupt.length; i++) if (!bankrupt[i]) out.push(i);
-  return out;
-}
-
-function nextActiveSeat(current: Seat, bankrupt: readonly boolean[]): Seat {
-  const n = bankrupt.length;
-  for (let i = 1; i <= n; i++) {
-    const c = (current + i) % n;
-    if (!bankrupt[c]) return c;
-  }
-  return current;
-}
-
-function cloneArrays(s: TycoonState) {
+function draft(s: TycoonState): TycoonState {
   return {
+    ...s,
     cash: s.cash.slice(),
-    positions: s.positions.slice(),
-    inLockup: s.inLockup.slice(),
-    lockupTurns: s.lockupTurns.slice(),
-    bankrupt: s.bankrupt.slice(),
-    owners: s.owners.slice(),
-    houses: s.houses.slice(),
-    mortgaged: s.mortgaged.slice(),
-    fortuneDeck: s.fortuneDeck.slice(),
-    councilDeck: s.councilDeck.slice(),
+    pos: s.pos.slice(),
+    held: s.held.slice(),
+    tries: s.tries.slice(),
+    out: s.out.slice(),
+    owner: s.owner.slice(),
+    level: s.level.slice(),
+    pawned: s.pawned.slice(),
+    rentIn: s.rentIn.slice(),
+    deck: s.deck.slice(),
+    passes: s.passes.slice(),
+    lastOffer: s.lastOffer.slice(),
+    say: [],
   };
 }
 
-function sendToLockup(s: TycoonState, seat: Seat, reason: string, d1 = 0, d2 = 0): TycoonState {
-  const positions = s.positions.slice();
-  const inLockup = s.inLockup.slice();
-  const lockupTurns = s.lockupTurns.slice();
-  const from = positions[seat]!;
-  positions[seat] = LOCKUP_SQ;
-  inLockup[seat] = true;
-  lockupTurns[seat] = 0;
+const afloat = (s: Common): Seat[] => s.names.flatMap((_, i) => (s.out[i] ? [] : [i]));
 
-  const nextTurn = nextActiveSeat(seat, s.bankrupt);
-  return {
-    ...s,
-    positions,
-    inLockup,
-    lockupTurns,
-    turn: nextTurn,
-    phase: 'roll',
-    landKind: null,
-    doublesStreak: 0,
-    drawnCard: null,
-    pendingDebt: null,
-    lastMove: {
-      seat,
-      d1: d1 || (s.lastRoll?.[0] ?? 1),
-      d2: d2 || (s.lastRoll?.[1] ?? 1),
-      from,
-      path: [LOCKUP_SQ],
-      to: LOCKUP_SQ,
-      passedStart: false,
-      sentToLockup: true,
-      rolled: d1 > 0,
-    },
-    log: pushLog(s.log, reason),
-    moves: s.moves + 1,
-    turnCount: s.turnCount + 1,
-  };
+function nextTurn(d: TycoonState): void {
+  const n = d.names.length;
+  const was = d.turn;
+  do d.turn = (d.turn + 1) % n;
+  while (d.out[d.turn]);
+  if (d.turn <= was) sample(d);
+  d.phase = 'roll';
+  d.doubles = 0;
+  d.trades = 0;
+  d.card = null;
+  d.turns++;
 }
 
-function chargeOrDebt(
-  s: TycoonState,
-  seat: Seat,
-  amount: number,
-  creditor: Seat | null,
-  reason: string,
-  toPot = false,
-): TycoonState {
-  if (amount <= 0) return { ...s, phase: 'manage', landKind: null, log: pushLog(s.log, reason) };
-  if (s.cash[seat]! >= amount) {
-    const cash = s.cash.slice();
-    cash[seat]! -= amount;
-    let pot = s.pot;
-    if (creditor !== null && !s.bankrupt[creditor]) {
-      cash[creditor]! += amount;
-    } else if (toPot && s.settings.freeParkingPot) {
-      pot += amount;
-    }
-    return {
-      ...s,
-      cash,
-      pot,
-      phase: 'manage',
-      landKind: null,
-      pendingDebt: null,
-      log: pushLog(s.log, reason),
-    };
-  }
-  return {
-    ...s,
-    phase: 'land',
-    landKind: 'pay',
-    pendingDebt: { amount, creditor, reason, toPot },
-    log: pushLog(s.log, `${s.names[seat]} owes ₮${amount} (${reason})`),
-  };
+/** Note everyone's worth. A long match keeps every second note, so the list stays short. */
+function sample(d: TycoonState): void {
+  d.wealth = [...d.wealth, d.names.map((_, i) => netWorth(d, i))];
+  if (d.wealth.length > WEALTH_MAX) d.wealth = d.wealth.filter((_, i) => i % 2 === 0);
 }
 
-function resolveLanding(
-  s: TycoonState,
-  seat: Seat,
-  sq: number,
-  opts: { diceTotal?: number; cardMult?: number } = {},
-): TycoonState {
-  const def = BOARD[sq]!;
-  const who = s.names[seat]!;
-
-  if (def.kind === 'goto-lockup') {
-    return sendToLockup(s, seat, `${who} sent to Lock-up!`);
-  }
-
-  if (def.kind === 'rest') {
-    if (s.settings.freeParkingPot && s.pot > 0) {
-      const cash = s.cash.slice();
-      const won = s.pot;
-      cash[seat]! += won;
-      return {
-        ...s,
-        cash,
-        pot: 0,
-        phase: 'manage',
-        landKind: null,
-        log: pushLog(s.log, `${who} collected ₮${won} from Sunlit Plaza!`),
-      };
-    }
-    return {
-      ...s,
-      phase: 'manage',
-      landKind: null,
-      log: pushLog(s.log, `${who} rested at ${def.name}`),
-    };
-  }
-
-  if (def.kind === 'start' || def.kind === 'lockup') {
-    return {
-      ...s,
-      phase: 'manage',
-      landKind: null,
-      log: pushLog(s.log, def.kind === 'lockup' ? `${who} visited Lock-up` : `${who} landed on Harbor Start`),
-    };
-  }
-
-  if (def.kind === 'tax') {
-    const amt = def.taxAmount ?? 100;
-    return chargeOrDebt(s, seat, amt, null, `${who} paid ₮${amt} ${def.name}`, true);
-  }
-
-  if (def.kind === 'fortune' || def.kind === 'council') {
-    const deckKey: DeckKind = def.kind;
-    const deck = deckKey === 'fortune' ? s.fortuneDeck.slice() : s.councilDeck.slice();
-    const cardId = deck.shift()!;
-    const card = getCard(deckKey, cardId);
-    // Non-get-out cards return immediately to bottom of deck; get-out cards stay held until used.
-    if (card.effect.kind !== 'getOutCard') deck.push(cardId);
-    const drawn: DrawnCard = { deck: deckKey, id: cardId, by: seat };
-    return {
-      ...s,
-      fortuneDeck: deckKey === 'fortune' ? deck : s.fortuneDeck,
-      councilDeck: deckKey === 'council' ? deck : s.councilDeck,
-      phase: 'land',
-      landKind: 'card',
-      drawnCard: drawn,
-      lastCard: drawn,
-      log: pushLog(s.log, `${who} drew ${deckKey === 'fortune' ? 'Fortune' : 'Council'}: ${card.title}`),
-    };
-  }
-
-  // Ownable property: street, station, utility
-  const owner = s.owners[sq];
-  if (owner === null || owner === undefined) {
-    return {
-      ...s,
-      phase: 'land',
-      landKind: 'buy',
-      log: pushLog(s.log, `${who} landed on ${def.name} (₮${def.price})`),
-    };
-  }
-
-  if (owner === seat || s.mortgaged[sq] || s.bankrupt[owner]) {
-    const note = owner === seat ? 'owns it' : 'mortgaged';
-    return {
-      ...s,
-      phase: 'manage',
-      landKind: null,
-      log: pushLog(s.log, `${who} landed on ${def.name} (${note})`),
-    };
-  }
-
-  const rent = calcRent(s, sq, opts);
-  return chargeOrDebt(s, seat, rent, owner, `${who} paid ₮${rent} rent to ${s.names[owner]}`);
+function finish(d: TycoonState, why: 'afloat' | 'time', winners: Seat[]): void {
+  sample(d);
+  d.over = true;
+  d.endReason = why;
+  d.winners = winners;
+  d.debt = d.trade = d.auction = null;
 }
 
-function advanceAndLand(
-  s: TycoonState,
-  seat: Seat,
-  steps: number,
-  d1: number,
-  d2: number,
-): TycoonState {
-  const from = s.positions[seat]!;
-  const path: number[] = [];
-  for (let i = 1; i <= steps; i++) path.push((from + i) % 40);
+function tow(d: TycoonState, seat: Seat): void {
+  d.lastMove = { seat, from: d.pos[seat]!, path: [CUSTOMS], rolled: false, towed: true };
+  d.moves++;
+  d.pos[seat] = CUSTOMS;
+  d.held[seat] = true;
+  d.tries[seat] = 0;
+  nextTurn(d);
+}
+
+/** Pay now, or stop until the money is there. */
+function charge(d: TycoonState, seat: Seat, debt: Debt): void {
+  if (d.cash[seat]! < debt.amount) {
+    d.debt = debt;
+    d.phase = 'debt';
+    d.say.push(`${d.names[seat]} owes ${money(debt.amount)} ${debt.why}.`);
+    return;
+  }
+  d.cash[seat]! -= debt.amount;
+  d.debt = null;
+  d.phase = 'manage';
+  if (debt.each) for (const o of afloat(d)) o !== seat && (d.cash[o]! += debt.each);
+  else if (debt.to !== null) {
+    d.cash[debt.to]! += debt.amount;
+    d.rentIn[debt.to]! += debt.amount;
+  } else if (debt.toPot && d.settings.sandbarPot) d.pot += debt.amount;
+  d.say.push(`${d.names[seat]} paid ${debt.to === null ? '' : `${d.names[debt.to]} `}${money(debt.amount)} ${debt.why}.`);
+  if (debt.sail) {
+    d.held[seat] = false;
+    d.tries[seat] = 0;
+    sail(d, seat, debt.sail, true);
+  }
+}
+const owe = (amount: number, why: string, over: Partial<Debt> = {}): Debt => ({ amount, to: null, why, toPot: false, each: 0, sail: 0, ...over });
+
+function sail(d: TycoonState, seat: Seat, steps: number, rolled: boolean, card = false): void {
+  const from = d.pos[seat]!;
+  const back = steps < 0;
+  const path = Array.from({ length: Math.abs(steps) }, (_, i) => (from + (back ? -1 - i : 1 + i) + STOPS) % STOPS);
   const to = path[path.length - 1] ?? from;
-  const passedStart = from + steps >= 40;
-
-  const positions = s.positions.slice();
-  positions[seat] = to;
-  const cash = s.cash.slice();
-  let salaryNote = '';
-  if (passedStart) {
-    const bonus = to === START_SQ && s.settings.doubleOnStart ? SALARY * 2 : SALARY;
-    cash[seat]! += bonus;
-    salaryNote = ` (+₮${bonus} Start)`;
+  d.lastMove = { seat, from, path, rolled, towed: false };
+  d.moves++;
+  d.pos[seat] = to;
+  if (!back && path.includes(HOME)) {
+    const pay = to === HOME && d.settings.doubleHome ? SALARY * 2 : SALARY;
+    d.cash[seat]! += pay;
+    d.say.push(`${d.names[seat]} ${to === HOME ? 'reached' : 'passed'} Home Pier: +${money(pay)}.`);
   }
-
-  const moved: TycoonState = {
-    ...s,
-    positions,
-    cash,
-    lastRoll: [d1, d2],
-    lastMove: {
-      seat,
-      d1,
-      d2,
-      from,
-      path,
-      to,
-      passedStart,
-      sentToLockup: false,
-      rolled: true,
-    },
-    moves: s.moves + 1,
-    log: salaryNote ? pushLog(s.log, `${s.names[seat]} passed Start${salaryNote}`) : s.log,
-  };
-
-  return resolveLanding(moved, seat, to, { diceTotal: d1 + d2 });
+  land(d, seat, card);
 }
 
-function resolveAuction(s: TycoonState): TycoonState {
-  const auc = s.auction;
-  if (!auc) return s;
-  const n = s.names.length;
-  let bestSeat: Seat | null = null;
-  let bestBid = 0;
-
-  for (let offset = 1; offset <= n; offset++) {
-    const cand = (auc.decliner + offset) % n;
-    if (s.bankrupt[cand]) continue;
-    const raw = auc.bids[cand] ?? 0;
-    const bid = Math.min(s.cash[cand]!, Math.max(0, raw));
-    if (bid > bestBid) {
-      bestBid = bid;
-      bestSeat = cand;
+function land(d: TycoonState, seat: Seat, card: boolean): void {
+  const at = d.pos[seat]!;
+  const def = BOARD[at]!;
+  const who = d.names[seat]!;
+  d.phase = 'manage';
+  switch (def.kind) {
+    case 'home':
+      return;
+    case 'customs':
+      d.say.push(`${who} is only visiting Customs.`);
+      return;
+    case 'patrol':
+      d.say.push(`The Coast Patrol took ${who} to Customs.`);
+      return tow(d, seat);
+    case 'sandbar':
+      if (d.pot) {
+        d.say.push(`${who} found ${money(d.pot)} on the Sandbar!`);
+        d.cash[seat]! += d.pot;
+        d.pot = 0;
+      } else d.say.push(`${who} rests on the Sandbar.`);
+      return;
+    case 'dues':
+      return charge(d, seat, owe(DUES, 'in Harbour Dues', { toPot: true }));
+    case 'card': {
+      d.card = d.deck.shift()!;
+      if (CARDS[d.card]!.fx.k !== 'pass') d.deck.push(d.card);
+      d.phase = 'card';
+      d.say.push(`${who} got a postcard.`);
+      return;
     }
   }
-
-  const sqName = BOARD[auc.sq]!.name;
-  if (bestSeat !== null && bestBid > 0) {
-    const cash = s.cash.slice();
-    const owners = s.owners.slice();
-    cash[bestSeat]! -= bestBid;
-    owners[auc.sq] = bestSeat;
-    return {
-      ...s,
-      cash,
-      owners,
-      auction: null,
-      phase: 'manage',
-      landKind: null,
-      log: pushLog(s.log, `${s.names[bestSeat]} won ${sqName} at auction for ₮${bestBid}`),
-    };
-  }
-
-  return {
-    ...s,
-    auction: null,
-    phase: 'manage',
-    landKind: null,
-    log: pushLog(s.log, `Auction ended: ${sqName} remains unowned`),
-  };
+  const o = d.owner[at];
+  if (o === null || o === undefined) {
+    d.phase = 'buy';
+    d.say.push(`${who} landed on ${def.name}. It is for sale.`);
+  } else if (o === seat) d.say.push(`${who} is at ${def.name}, ${who}’s own stop.`);
+  else if (d.pawned[at]) d.say.push(`${who} landed on ${def.name}. It is pawned, so there is no rent.`);
+  else charge(d, seat, owe(rentAt(d, at, d.roll![0] + d.roll![1], card), `rent at ${def.name}`, { to: o }));
 }
 
-function bankruptPlayer(s: TycoonState, seat: Seat, creditor: Seat | null): TycoonState {
-  const { cash, owners, houses, mortgaged, bankrupt, inLockup, lockupTurns, fortuneDeck, councilDeck } = cloneArrays(s);
-  let heldF = s.heldGetOutFortune;
-  let heldC = s.heldGetOutCouncil;
-
-  // Liquidate houses first so no partial-group buildings transfer.
-  for (const sq of OWNABLE_SQUARES) {
-    if (owners[sq] === seat && houses[sq]! > 0) {
-      const hc = BOARD[sq]!.houseCost ?? 0;
-      cash[seat]! += houses[sq]! * Math.floor(hc / 2);
-      houses[sq] = 0;
+function rollDice(d: TycoonState, seat: Seat): void {
+  const rng = makeRng(d.rng);
+  const a = 1 + rng.int(6);
+  const b = 1 + rng.int(6);
+  d.rng = rng.state();
+  d.roll = [a, b];
+  d.card = null;
+  const who = d.names[seat]!;
+  if (d.held[seat]) {
+    d.doubles = 0;
+    if (a !== b && ++d.tries[seat]! < 3) {
+      d.lastMove = { seat, from: CUSTOMS, path: [], rolled: true, towed: false };
+      d.moves++;
+      d.phase = 'manage';
+      d.say.push(`${who} rolled ${a}-${b}. No double, so ${who} stays in Customs (try ${d.tries[seat]} of 3).`);
+      return;
     }
-  }
-
-  if (creditor !== null && !bankrupt[creditor] && creditor !== seat) {
-    cash[creditor]! += cash[seat]!;
-    for (const sq of OWNABLE_SQUARES) {
-      if (owners[sq] === seat) owners[sq] = creditor;
-    }
-    if (heldF === seat) heldF = creditor;
-    if (heldC === seat) heldC = creditor;
+    if (a !== b) return charge(d, seat, owe(FINE, 'to leave Customs after three tries', { toPot: true, sail: a + b }));
+    d.held[seat] = false;
+    d.tries[seat] = 0;
+    d.say.push(`A double! ${who} leaves Customs.`);
   } else {
-    for (const sq of OWNABLE_SQUARES) {
-      if (owners[sq] === seat) {
-        owners[sq] = null;
-        houses[sq] = 0;
-        mortgaged[sq] = false;
+    d.doubles = a === b ? d.doubles + 1 : 0;
+    if (d.doubles === 3) {
+      d.say.push(`A third double in a row: the Coast Patrol took ${who} to Customs.`);
+      tow(d, seat);
+      d.lastMove = { ...d.lastMove!, rolled: true };
+      return;
+    }
+  }
+  sail(d, seat, a + b, true);
+}
+
+function readCard(d: TycoonState, seat: Seat): void {
+  const id = d.card!;
+  const c = CARDS[id]!;
+  const fx = c.fx;
+  const who = d.names[seat]!;
+  const others = afloat(d).filter((o) => o !== seat);
+  const at = d.pos[seat]!;
+  const why = `(${c.title})`;
+  d.phase = 'manage';
+  switch (fx.k) {
+    case 'cash':
+      if (fx.n < 0) return charge(d, seat, owe(-fx.n, why, { toPot: true }));
+      d.cash[seat]! += fx.n;
+      d.say.push(`${who} got ${money(fx.n)} ${why}.`);
+      return;
+    case 'each': {
+      if (fx.n < 0) return charge(d, seat, owe(-fx.n * others.length, why, others.length === 1 ? { to: others[0]! } : { each: -fx.n }));
+      let sum = 0;
+      for (const o of others) {
+        const p = Math.min(d.cash[o]!, fx.n);
+        d.cash[o]! -= p;
+        sum += p;
       }
+      d.cash[seat]! += sum;
+      d.say.push(`${who} got ${money(sum)} from the others ${why}.`);
+      return;
     }
-    if (heldF === seat) {
-      heldF = null;
-      fortuneDeck.push(13);
+    case 'repairs': {
+      const sum = OWNABLE.reduce((n, i) => (d.owner[i] !== seat ? n : n + (d.level[i] === TOP_LEVEL ? fx.grand : d.level[i]! * fx.small)), 0);
+      if (sum) return charge(d, seat, owe(sum, why, { toPot: true }));
+      d.say.push(`${who} has no buildings to repair.`);
+      return;
     }
-    if (heldC === seat) {
-      heldC = null;
-      councilDeck.push(11);
-    }
+    case 'to':
+      return sail(d, seat, (fx.stop - at + STOPS) % STOPS || STOPS, false);
+    case 'back':
+      return sail(d, seat, -fx.n, false);
+    case 'nearest':
+      return sail(d, seat, (nextOf(at, fx.kind === 'light' ? LIGHTS : YARDS) - at + STOPS) % STOPS, false, true);
+    case 'customs':
+      d.say.push(`${who} goes to Customs ${why}.`);
+      return tow(d, seat);
+    case 'pass':
+      d.passes.push({ card: id, seat });
+      d.say.push(`${who} keeps a pass for Customs.`);
   }
-
-  cash[seat] = 0;
-  bankrupt[seat] = true;
-  inLockup[seat] = false;
-  lockupTurns[seat] = 0;
-
-  const remaining = activeSeats(bankrupt);
-  const msg =
-    creditor !== null && creditor !== seat
-      ? `${s.names[seat]} went bankrupt to ${s.names[creditor]}!`
-      : `${s.names[seat]} went bankrupt to the Bank!`;
-
-  if (remaining.length <= 1) {
-    return {
-      ...s,
-      cash,
-      owners,
-      houses,
-      mortgaged,
-      bankrupt,
-      inLockup,
-      lockupTurns,
-      fortuneDeck,
-      councilDeck,
-      heldGetOutFortune: heldF,
-      heldGetOutCouncil: heldC,
-      pendingDebt: null,
-      pendingTrade: null,
-      auction: null,
-      landKind: null,
-      over: true,
-      winners: remaining,
-      endReason: 'elimination',
-      log: pushLog(s.log, msg),
-    };
-  }
-
-  const nextTurn = seat === s.turn ? nextActiveSeat(seat, bankrupt) : s.turn;
-  return {
-    ...s,
-    cash,
-    owners,
-    houses,
-    mortgaged,
-    bankrupt,
-    inLockup,
-    lockupTurns,
-    fortuneDeck,
-    councilDeck,
-    heldGetOutFortune: heldF,
-    heldGetOutCouncil: heldC,
-    turn: nextTurn,
-    phase: 'roll',
-    landKind: null,
-    doublesStreak: seat === s.turn ? 0 : s.doublesStreak,
-    drawnCard: null,
-    pendingDebt: null,
-    pendingTrade: null,
-    tradesThisTurn: seat === s.turn ? 0 : s.tradesThisTurn,
-    log: pushLog(s.log, msg),
-    turnCount: seat === s.turn ? s.turnCount + 1 : s.turnCount,
-  };
 }
 
-function finishOnTime(s: TycoonState): TycoonState {
-  const active = activeSeats(s.bankrupt);
-  let best = -1;
-  let winners: Seat[] = [];
-  for (const seat of active) {
-    const w = netWorth(s, seat);
-    if (w > best) {
-      best = w;
-      winners = [seat];
-    } else if (w === best) {
-      winners.push(seat);
+function closeAuction(d: TycoonState): void {
+  const { stop, by, bids } = d.auction!;
+  const n = d.names.length;
+  let best = 0;
+  let win: Seat | null = null;
+  // On a tie the first after the player who passed gets it
+  for (let i = 1; i <= n; i++) {
+    const o = (by + i) % n;
+    if (!d.out[o] && (bids[o] ?? 0) > best) {
+      best = bids[o]!;
+      win = o;
     }
   }
-  const winStr = winners.map((w) => s.names[w]).join(' & ');
-  return {
-    ...s,
-    over: true,
-    winners,
-    endReason: 'time',
-    timeRemainingMs: 0,
-    auction: null,
-    pendingTrade: null,
-    pendingDebt: null,
-    log: pushLog(s.log, `Time up! ${winStr} won with ₮${best} net worth`),
-  };
+  d.auction = null;
+  d.phase = 'manage';
+  if (win === null) d.say.push(`Nobody bid for ${BOARD[stop]!.name}.`);
+  else {
+    d.cash[win]! -= best;
+    d.owner[stop] = win;
+    d.say.push(`${d.names[win]} won ${BOARD[stop]!.name} with a bid of ${money(best)}.`);
+  }
 }
 
-// ---------- Public Engine Functions ----------
+function goUnder(d: TycoonState, seat: Seat, to: Seat | null): void {
+  for (const i of OWNABLE) {
+    if (d.owner[i] !== seat) continue;
+    d.cash[seat]! += (d.level[i]! * buildCost(i)) / 2;
+    d.level[i] = 0;
+    d.owner[i] = to;
+    if (to === null) d.pawned[i] = false;
+  }
+  if (to !== null) d.cash[to]! += d.cash[seat]!;
+  for (const p of d.passes) if (p.seat === seat && to === null) d.deck.push(p.card);
+  d.passes = d.passes.flatMap((p) => (p.seat !== seat ? [p] : to === null ? [] : [{ card: p.card, seat: to }]));
+  d.cash[seat] = 0;
+  d.out[seat] = true;
+  d.held[seat] = false;
+  d.debt = null;
+  d.say.push(`${d.names[seat]} is out${to === null ? ', and the stops are for sale again.' : `. ${d.names[to]} takes everything.`}`);
+  const left = afloat(d);
+  if (left.length === 1) finish(d, 'afloat', left);
+  else nextTurn(d);
+}
+
+/** The rules: change `d` and say whether the action was legal. */
+function step(d: TycoonState, seat: Seat, a: TycoonAction): boolean {
+  const who = d.names[seat]!;
+  if (d.phase === 'auction') {
+    const q = d.auction!;
+    if (a.t !== 'bid' || q.bids[seat] !== null || a.amount > d.cash[seat]!) return false;
+    d.auction = { ...q, bids: q.bids.map((b, i) => (i === seat ? a.amount : b)), leftMs: BID_MS };
+    if (d.auction.bids.every((b, i) => b !== null || d.out[i])) closeAuction(d);
+    else d.say.push(`${who} has bid.`);
+    return true;
+  }
+  if (d.phase === 'trade') {
+    const q = d.trade!;
+    if (a.t !== 'answer' || seat !== q.to) return false;
+    d.trade = null;
+    d.phase = 'manage';
+    if (!a.yes) {
+      d.say.push(`${who} said no to ${d.names[q.from]}’s trade.`);
+      return true;
+    }
+    d.cash[q.from]! += q.get.cash - q.give.cash;
+    d.cash[q.to]! += q.give.cash - q.get.cash;
+    for (const i of q.give.stops) d.owner[i] = q.to;
+    for (const i of q.get.stops) d.owner[i] = q.from;
+    d.say.push(`${d.names[q.from]} and ${who} traded.`);
+    return true;
+  }
+  if (seat !== d.turn) return false;
+
+  if (a.t === 'sell' || a.t === 'pawn') {
+    if (d.phase !== 'manage' && d.phase !== 'debt' && d.phase !== 'buy') return false;
+    if (a.t === 'sell') {
+      if (!canSell(d, seat, a.stop)) return false;
+      d.level[a.stop]!--;
+      d.cash[seat]! += buildCost(a.stop) / 2;
+      d.say.push(`${who} sold a building at ${BOARD[a.stop]!.name}: +${money(buildCost(a.stop) / 2)}.`);
+    } else {
+      if (!canPawn(d, seat, a.stop)) return false;
+      d.pawned[a.stop] = true;
+      d.cash[seat]! += loanOf(a.stop);
+      d.say.push(`${who} pawned ${BOARD[a.stop]!.name}: +${money(loanOf(a.stop))}.`);
+    }
+    return true;
+  }
+
+  switch (d.phase) {
+    case 'roll':
+      if (a.t === 'roll') return rollDice(d, seat), true;
+      if (!d.held[seat]) return false;
+      if (a.t === 'fine') {
+        if (d.cash[seat]! < FINE) return false;
+        d.cash[seat]! -= FINE;
+        if (d.settings.sandbarPot) d.pot += FINE;
+        d.say.push(`${who} paid ${money(FINE)} to leave Customs.`);
+      } else if (a.t === 'pass') {
+        const i = d.passes.findIndex((p) => p.seat === seat);
+        if (i < 0) return false;
+        d.deck.push(d.passes.splice(i, 1)[0]!.card);
+        d.say.push(`${who} used a pass to leave Customs.`);
+      } else return false;
+      d.held[seat] = false;
+      d.tries[seat] = 0;
+      return true;
+
+    case 'buy': {
+      const at = d.pos[seat]!;
+      const def = BOARD[at]!;
+      if (a.t === 'buy') {
+        if (d.cash[seat]! < def.price!) return false;
+        d.cash[seat]! -= def.price!;
+        d.owner[at] = seat;
+        d.phase = 'manage';
+        d.say.push(`${who} bought ${def.name} for ${money(def.price!)}.`);
+        return true;
+      }
+      if (a.t !== 'decline') return false;
+      if (d.settings.auctions) {
+        d.phase = 'auction';
+        d.auction = { stop: at, by: seat, bids: d.cash.map((c) => (c > 0 ? null : 0)), leftMs: BID_MS };
+        d.say.push(`${def.name} goes to a sealed auction.`);
+      } else {
+        d.phase = 'manage';
+        d.say.push(`${who} did not buy ${def.name}.`);
+      }
+      return true;
+    }
+
+    case 'card':
+      if (a.t !== 'card') return false;
+      readCard(d, seat);
+      return true;
+
+    case 'debt':
+      if (a.t === 'pay') {
+        if (d.cash[seat]! < d.debt!.amount) return false;
+        charge(d, seat, d.debt!);
+        return true;
+      }
+      // Giving up is only for those who cannot pay, whatever they sell
+      if (a.t !== 'quit' || canRaise(d, seat) >= d.debt!.amount) return false;
+      goUnder(d, seat, d.debt!.to);
+      return true;
+
+    case 'manage':
+      if (a.t === 'build') {
+        if (!canBuild(d, seat, a.stop)) return false;
+        d.cash[seat]! -= buildCost(a.stop);
+        d.level[a.stop]!++;
+        d.say.push(`${who} built ${LEVELS[d.level[a.stop]!]} at ${BOARD[a.stop]!.name}.`);
+        return true;
+      }
+      if (a.t === 'redeem') {
+        if (!canRedeem(d, seat, a.stop)) return false;
+        d.cash[seat]! -= redeemCost(a.stop);
+        d.pawned[a.stop] = false;
+        d.say.push(`${who} bought back ${BOARD[a.stop]!.name} for ${money(redeemCost(a.stop))}.`);
+        return true;
+      }
+      if (a.t === 'offer') {
+        const { to, give, get } = a;
+        if (d.trades >= MAX_TRADES || to === seat || to >= d.names.length || d.out[to]) return false;
+        if (give.cash > d.cash[seat]! || get.cash > d.cash[to]! || (give.cash && get.cash)) return false;
+        if (!give.stops.length && !get.stops.length) return false;
+        if (!give.stops.every((i) => isClear(d, seat, i)) || !get.stops.every((i) => isClear(d, to, i))) return false;
+        d.trade = { from: seat, to, give, get };
+        d.trades++;
+        d.lastOffer[seat] = d.turns;
+        d.phase = 'trade';
+        d.say.push(`${who} offers ${d.names[to]} a trade.`);
+        return true;
+      }
+      if (a.t !== 'end') return false;
+      if (d.doubles) {
+        d.phase = 'roll';
+        d.card = null;
+        d.say.push(`${who} rolled a double and goes again.`);
+      } else nextTurn(d);
+      return true;
+  }
+  return false;
+}
+
+// ---------- The engine ----------
 
 export function init(players: PlayerInfo[], st: TycoonSettings, seed: number, now = 0): TycoonState {
   const rng = makeRng(seed);
   const settings = parseSettings(st);
-  const fortuneDeck = shuffle(
-    FORTUNE_CARDS.map((c) => c.id),
-    rng,
-  );
-  const councilDeck = shuffle(
-    COUNCIL_CARDS.map((c) => c.id),
-    rng,
-  );
-  const timeLimitMs = settings.timeLimit === 'none' ? null : Number(settings.timeLimit) * 60_000;
-
+  const zero = players.map(() => 0);
+  const no = players.map(() => false);
   return {
     names: players.map((p) => p.name),
     cash: players.map(() => settings.startCash),
-    positions: players.map(() => 0),
-    inLockup: players.map(() => false),
-    lockupTurns: players.map(() => 0),
-    bankrupt: players.map(() => false),
-    owners: new Array(40).fill(null),
-    houses: new Array(40).fill(0),
-    mortgaged: new Array(40).fill(false),
+    pos: zero,
+    held: no,
+    tries: zero,
+    out: no,
+    owner: new Array(STOPS).fill(null),
+    level: new Array(STOPS).fill(0),
+    pawned: new Array(STOPS).fill(false),
     pot: 0,
     turn: 0,
     phase: 'roll',
-    landKind: null,
-    doublesStreak: 0,
-    lastRoll: null,
+    doubles: 0,
+    roll: null,
     lastMove: null,
-    drawnCard: null,
-    lastCard: null,
-    pendingDebt: null,
-    auction: null,
-    pendingTrade: null,
-    tradesThisTurn: 0,
-    log: [`Welcome to Solis Bay! Starting cash ₮${settings.startCash}`],
+    card: null,
+    debt: null,
+    trade: null,
+    trades: 0,
+    say: [`Everyone starts at Home Pier with ${money(settings.startCash)}.`],
     moves: 0,
-    turnCount: 0,
+    turns: 0,
+    wealth: [players.map(() => settings.startCash)],
+    rentIn: zero,
     over: false,
     winners: [],
     endReason: null,
-    timeLimitMs,
-    timeRemainingMs: timeLimitMs,
+    timeLeftMs: settings.timeLimit === 'none' ? null : Number(settings.timeLimit) * 60_000,
     settings,
+    auction: null,
+    deck: shuffle(CARDS.map((_, i) => i), rng),
     rng: rng.state(),
-    fortuneDeck,
-    councilDeck,
-    heldGetOutFortune: null,
-    heldGetOutCouncil: null,
+    passes: [],
     lastTickAt: now,
+    pace: 0,
+    lastOffer: players.map(() => -99),
   };
 }
 
-function parseTradeBundle(x: unknown): TradeBundle | null {
-  if (!isObj(x)) return null;
-  if (!isInt(x.cash, 0, 1_000_000)) return null;
-  if (!isIntArray(x.props, null, 0, 39) || x.props.length > 28) return null;
-  if (new Set(x.props).size !== x.props.length) return null;
-  return { cash: x.cash, props: x.props.slice() };
+function parseBundle(x: unknown): Bundle | null {
+  if (!isObj(x) || !isInt(x.cash, 0, 1e7) || !isIntArray(x.stops, null, 0, STOPS - 1)) return null;
+  if (x.stops.length > STOPS || new Set(x.stops).size !== x.stops.length) return null;
+  return { cash: x.cash, stops: x.stops.slice() };
 }
 
 export function parseAction(x: unknown): TycoonAction | null {
-  if (!isObj(x) || typeof x.t !== 'string') return null;
+  if (!isObj(x)) return null;
   switch (x.t) {
     case 'roll':
-    case 'payFine':
-    case 'useCard':
+    case 'fine':
+    case 'pass':
     case 'buy':
     case 'decline':
     case 'card':
     case 'pay':
-    case 'bankrupt':
+    case 'quit':
     case 'end':
       return { t: x.t };
     case 'bid':
-      return isInt(x.amount, 0, 1_000_000) ? { t: 'bid', amount: x.amount } : null;
+      return isInt(x.amount, 0, 1e7) ? { t: 'bid', amount: x.amount } : null;
     case 'build':
     case 'sell':
-    case 'mortgage':
-    case 'unmortgage':
-      return isInt(x.sq, 0, 39) ? { t: x.t, sq: x.sq } : null;
-    case 'propose': {
-      if (!isInt(x.to, 0, 5)) return null;
-      const give = parseTradeBundle(x.give);
-      const get = parseTradeBundle(x.get);
-      if (!give || !get) return null;
-      return { t: 'propose', to: x.to, give, get };
+    case 'pawn':
+    case 'redeem':
+      return isInt(x.stop, 0, STOPS - 1) ? { t: x.t, stop: x.stop } : null;
+    case 'offer': {
+      const give = parseBundle(x.give);
+      const get = parseBundle(x.get);
+      return give && get && isInt(x.to, 0, 5) ? { t: 'offer', to: x.to, give, get } : null;
     }
-    case 'respond':
-      return typeof x.accept === 'boolean' ? { t: 'respond', accept: x.accept } : null;
+    case 'answer':
+      return typeof x.yes === 'boolean' ? { t: 'answer', yes: x.yes } : null;
     default:
       return null;
   }
 }
 
-export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = 0): TycoonState | null {
-  const n = s.names.length;
-  if (s.over || seat < 0 || seat >= n || s.bankrupt[seat]) return null;
-
-  const base: TycoonState = now > s.lastTickAt ? { ...s, lastTickAt: now } : s;
-
-  // Auction phase: any active non-bankrupt seat who hasn't bid yet can bid.
-  if (base.phase === 'auction') {
-    if (a.t !== 'bid' || !base.auction) return null;
-    if (base.auction.bids[seat] !== null) return null;
-    if (a.amount < 0 || a.amount > base.cash[seat]!) return null;
-    const bids = base.auction.bids.slice();
-    bids[seat] = a.amount;
-    const updated: TycoonState = {
-      ...base,
-      auction: { ...base.auction, bids },
-    };
-    const allBid = bids.every((b, idx) => base.bankrupt[idx] || b !== null);
-    return allBid ? resolveAuction(updated) : updated;
-  }
-
-  // Trade phase: only pendingTrade.to can respond.
-  if (base.phase === 'trade') {
-    if (a.t !== 'respond' || !base.pendingTrade || seat !== base.pendingTrade.to) return null;
-    const tr = base.pendingTrade;
-    if (!a.accept) {
-      return {
-        ...base,
-        phase: 'manage',
-        pendingTrade: null,
-        log: pushLog(base.log, `${base.names[tr.to]} declined ${base.names[tr.from]}’s trade`),
-      };
-    }
-    const cash = base.cash.slice();
-    const owners = base.owners.slice();
-    cash[tr.from]! = cash[tr.from]! - tr.give.cash + tr.get.cash;
-    cash[tr.to]! = cash[tr.to]! - tr.get.cash + tr.give.cash;
-    for (const sq of tr.give.props) owners[sq] = tr.to;
-    for (const sq of tr.get.props) owners[sq] = tr.from;
-    return {
-      ...base,
-      cash,
-      owners,
-      phase: 'manage',
-      pendingTrade: null,
-      log: pushLog(base.log, `${base.names[tr.from]} & ${base.names[tr.to]} completed a trade!`),
-    };
-  }
-
-  // All other actions require it to be `seat`'s turn.
-  if (seat !== base.turn) return null;
-
-  // --- ROLL PHASE ---
-  if (base.phase === 'roll') {
-    if (a.t === 'payFine') {
-      if (!base.inLockup[seat] || base.cash[seat]! < LOCKUP_FINE) return null;
-      const cash = base.cash.slice();
-      const inLockup = base.inLockup.slice();
-      const lockupTurns = base.lockupTurns.slice();
-      cash[seat]! -= LOCKUP_FINE;
-      inLockup[seat] = false;
-      lockupTurns[seat] = 0;
-      return {
-        ...base,
-        cash,
-        inLockup,
-        lockupTurns,
-        log: pushLog(base.log, `${base.names[seat]} paid ₮${LOCKUP_FINE} to leave Lock-up`),
-      };
-    }
-
-    if (a.t === 'useCard') {
-      if (!base.inLockup[seat] || getOutCardCount(base, seat) <= 0) return null;
-      const inLockup = base.inLockup.slice();
-      const lockupTurns = base.lockupTurns.slice();
-      inLockup[seat] = false;
-      lockupTurns[seat] = 0;
-      let heldF = base.heldGetOutFortune;
-      let heldC = base.heldGetOutCouncil;
-      const fortuneDeck = base.fortuneDeck.slice();
-      const councilDeck = base.councilDeck.slice();
-      if (heldF === seat) {
-        heldF = null;
-        fortuneDeck.push(13);
-      } else if (heldC === seat) {
-        heldC = null;
-        councilDeck.push(11);
-      }
-      return {
-        ...base,
-        inLockup,
-        lockupTurns,
-        heldGetOutFortune: heldF,
-        heldGetOutCouncil: heldC,
-        fortuneDeck,
-        councilDeck,
-        log: pushLog(base.log, `${base.names[seat]} used a Get-Out card`),
-      };
-    }
-
-    if (a.t !== 'roll') return null;
-
-    const rng = makeRng(base.rng);
-    const d1 = 1 + rng.int(6);
-    const d2 = 1 + rng.int(6);
-    const isDoubles = d1 === d2;
-    const withRng: TycoonState = { ...base, rng: rng.state(), lastRoll: [d1, d2] };
-
-    if (withRng.inLockup[seat]) {
-      if (isDoubles) {
-        const inLockup = withRng.inLockup.slice();
-        const lockupTurns = withRng.lockupTurns.slice();
-        inLockup[seat] = false;
-        lockupTurns[seat] = 0;
-        const freed: TycoonState = {
-          ...withRng,
-          inLockup,
-          lockupTurns,
-          doublesStreak: 0,
-          log: pushLog(withRng.log, `${withRng.names[seat]} rolled doubles (${d1}+${d2}) to leave Lock-up!`),
-        };
-        return advanceAndLand(freed, seat, d1 + d2, d1, d2);
-      }
-
-      const nextTries = withRng.lockupTurns[seat]! + 1;
-      if (nextTries < 3) {
-        const lockupTurns = withRng.lockupTurns.slice();
-        lockupTurns[seat] = nextTries;
-        return {
-          ...withRng,
-          lockupTurns,
-          phase: 'manage',
-          landKind: null,
-          doublesStreak: 0,
-          lastMove: {
-            seat,
-            d1,
-            d2,
-            from: LOCKUP_SQ,
-            path: [],
-            to: LOCKUP_SQ,
-            passedStart: false,
-            sentToLockup: false,
-            rolled: true,
-          },
-          moves: withRng.moves + 1,
-          log: pushLog(withRng.log, `${withRng.names[seat]} rolled ${d1}+${d2} (still in Lock-up ${nextTries}/3)`),
-        };
-      }
-
-      // 3rd failed roll: forced ₮50 fine and move d1 + d2.
-      if (withRng.cash[seat]! >= LOCKUP_FINE) {
-        const cash = withRng.cash.slice();
-        const inLockup = withRng.inLockup.slice();
-        const lockupTurns = withRng.lockupTurns.slice();
-        cash[seat]! -= LOCKUP_FINE;
-        inLockup[seat] = false;
-        lockupTurns[seat] = 0;
-        const paidOut: TycoonState = {
-          ...withRng,
-          cash,
-          inLockup,
-          lockupTurns,
-          doublesStreak: 0,
-          log: pushLog(withRng.log, `${withRng.names[seat]} paid ₮${LOCKUP_FINE} after 3 turns in Lock-up`),
-        };
-        return advanceAndLand(paidOut, seat, d1 + d2, d1, d2);
-      }
-
-      // Cannot afford ₮50 fine yet: enter debt resolution before moving.
-      return {
-        ...withRng,
-        phase: 'land',
-        landKind: 'pay',
-        doublesStreak: 0,
-        pendingDebt: {
-          amount: LOCKUP_FINE,
-          creditor: null,
-          reason: 'Lock-up 3rd-turn release fine',
-          afterRoll: d1 + d2,
-        },
-        moves: withRng.moves + 1,
-        log: pushLog(withRng.log, `${withRng.names[seat]} owes ₮${LOCKUP_FINE} Lock-up fine`),
-      };
-    }
-
-    // Normal roll outside Lock-up
-    if (isDoubles && withRng.doublesStreak >= 2) {
-      return sendToLockup(withRng, seat, `${withRng.names[seat]} rolled 3 doubles in a row → Lock-up!`, d1, d2);
-    }
-
-    const rolledState: TycoonState = {
-      ...withRng,
-      doublesStreak: isDoubles ? withRng.doublesStreak + 1 : 0,
-    };
-    return advanceAndLand(rolledState, seat, d1 + d2, d1, d2);
-  }
-
-  // --- LAND PHASE ---
-  if (base.phase === 'land') {
-    if (base.landKind === 'buy') {
-      const sq = base.positions[seat]!;
-      const def = BOARD[sq]!;
-      if (a.t === 'buy') {
-        if (def.price === undefined || base.owners[sq] !== null || base.cash[seat]! < def.price) return null;
-        const cash = base.cash.slice();
-        const owners = base.owners.slice();
-        cash[seat]! -= def.price;
-        owners[sq] = seat;
-        return {
-          ...base,
-          cash,
-          owners,
-          phase: 'manage',
-          landKind: null,
-          log: pushLog(base.log, `${base.names[seat]} bought ${def.name} for ₮${def.price}`),
-        };
-      }
-      if (a.t === 'decline') {
-        if (!base.settings.auctions) {
-          return {
-            ...base,
-            phase: 'manage',
-            landKind: null,
-            log: pushLog(base.log, `${base.names[seat]} passed on ${def.name}`),
-          };
-        }
-        return {
-          ...base,
-          phase: 'auction',
-          landKind: null,
-          auction: {
-            sq,
-            decliner: seat,
-            bids: base.names.map(() => null),
-            durationMs: AUCTION_DURATION_MS,
-            remainingMs: AUCTION_DURATION_MS,
-          },
-          log: pushLog(base.log, `Auction started for ${def.name}!`),
-        };
-      }
-      if (a.t === 'sell') return applySell(base, seat, a.sq);
-      if (a.t === 'mortgage') return applyMortgage(base, seat, a.sq);
-      return null;
-    }
-
-    if (base.landKind === 'card') {
-      if (a.t !== 'card' || !base.drawnCard) return null;
-      const card = getCard(base.drawnCard.deck, base.drawnCard.id);
-      const eff = card.effect;
-      const cleared: TycoonState = { ...base, drawnCard: null, landKind: null };
-
-      switch (eff.kind) {
-        case 'cash': {
-          if (eff.amount >= 0) {
-            const cash = cleared.cash.slice();
-            cash[seat]! += eff.amount;
-            return {
-              ...cleared,
-              cash,
-              phase: 'manage',
-              log: pushLog(cleared.log, `${cleared.names[seat]} collected ₮${eff.amount}`),
-            };
-          }
-          return chargeOrDebt(cleared, seat, -eff.amount, null, `${cleared.names[seat]} paid ₮${-eff.amount} (${card.title})`, true);
-        }
-        case 'eachPlayer': {
-          const others = activeSeats(cleared.bankrupt).filter((o) => o !== seat);
-          if (eff.amount >= 0) {
-            const cash = cleared.cash.slice();
-            let got = 0;
-            for (const o of others) {
-              const paid = Math.min(cash[o]!, eff.amount);
-              cash[o]! -= paid;
-              cash[seat]! += paid;
-              got += paid;
-            }
-            return {
-              ...cleared,
-              cash,
-              phase: 'manage',
-              log: pushLog(cleared.log, `${cleared.names[seat]} collected ₮${got} from players`),
-            };
-          }
-          const per = -eff.amount;
-          const total = per * others.length;
-          if (cleared.cash[seat]! >= total) {
-            const cash = cleared.cash.slice();
-            cash[seat]! -= total;
-            for (const o of others) cash[o]! += per;
-            return {
-              ...cleared,
-              cash,
-              phase: 'manage',
-              log: pushLog(cleared.log, `${cleared.names[seat]} paid ₮${per} to each player`),
-            };
-          }
-          const soleOther = others.length === 1 ? others[0]! : null;
-          return {
-            ...cleared,
-            phase: 'land',
-            landKind: 'pay',
-            pendingDebt: {
-              amount: total,
-              creditor: soleOther,
-              reason: card.title,
-              eachOther: soleOther === null ? per : undefined,
-            },
-            log: pushLog(cleared.log, `${cleared.names[seat]} owes ₮${total} (${card.title})`),
-          };
-        }
-        case 'repairs': {
-          let total = 0;
-          for (const sq of OWNABLE_SQUARES) {
-            if (cleared.owners[sq] !== seat) continue;
-            const h = cleared.houses[sq] ?? 0;
-            if (h === 5) total += eff.perHotel;
-            else if (h > 0) total += h * eff.perHouse;
-          }
-          return chargeOrDebt(cleared, seat, total, null, `${cleared.names[seat]} paid ₮${total} repairs`, true);
-        }
-        case 'moveTo': {
-          const from = cleared.positions[seat]!;
-          const steps = eff.target === from ? (eff.target === START_SQ ? 40 : 0) : (eff.target - from + 40) % 40;
-          if (steps === 0) return resolveLanding(cleared, seat, eff.target);
-          const path: number[] = [];
-          for (let i = 1; i <= steps; i++) path.push((from + i) % 40);
-          const positions = cleared.positions.slice();
-          positions[seat] = eff.target;
-          const cash = cleared.cash.slice();
-          const passed = eff.collectStart && (eff.target === START_SQ || eff.target < from);
-          if (passed) {
-            const bonus = eff.target === START_SQ && cleared.settings.doubleOnStart ? SALARY * 2 : SALARY;
-            cash[seat]! += bonus;
-          }
-          const moved: TycoonState = {
-            ...cleared,
-            positions,
-            cash,
-            lastMove: {
-              seat,
-              d1: cleared.lastRoll?.[0] ?? 1,
-              d2: cleared.lastRoll?.[1] ?? 1,
-              from,
-              path,
-              to: eff.target,
-              passedStart: passed,
-              sentToLockup: false,
-              rolled: false,
-            },
-            moves: cleared.moves + 1,
-          };
-          return resolveLanding(moved, seat, eff.target);
-        }
-        case 'moveRel': {
-          const from = cleared.positions[seat]!;
-          const to = (from + eff.delta + 40) % 40;
-          const positions = cleared.positions.slice();
-          positions[seat] = to;
-          const moved: TycoonState = {
-            ...cleared,
-            positions,
-            lastMove: {
-              seat,
-              d1: cleared.lastRoll?.[0] ?? 1,
-              d2: cleared.lastRoll?.[1] ?? 1,
-              from,
-              path: [to],
-              to,
-              passedStart: false,
-              sentToLockup: false,
-              rolled: false,
-            },
-            moves: cleared.moves + 1,
-          };
-          return resolveLanding(moved, seat, to);
-        }
-        case 'nearest': {
-          const from = cleared.positions[seat]!;
-          const list = eff.targetType === 'station' ? STATIONS : UTILITIES;
-          const target = list.find((idx) => idx > from) ?? list[0]!;
-          const steps = (target - from + 40) % 40;
-          const path: number[] = [];
-          for (let i = 1; i <= steps; i++) path.push((from + i) % 40);
-          const positions = cleared.positions.slice();
-          positions[seat] = target;
-          const cash = cleared.cash.slice();
-          const passed = target < from;
-          if (passed) cash[seat]! += SALARY;
-          const moved: TycoonState = {
-            ...cleared,
-            positions,
-            cash,
-            lastMove: {
-              seat,
-              d1: cleared.lastRoll?.[0] ?? 1,
-              d2: cleared.lastRoll?.[1] ?? 1,
-              from,
-              path,
-              to: target,
-              passedStart: passed,
-              sentToLockup: false,
-              rolled: false,
-            },
-            moves: cleared.moves + 1,
-          };
-          return resolveLanding(moved, seat, target, { cardMult: eff.mult });
-        }
-        case 'gotoLockup':
-          return sendToLockup(cleared, seat, `${cleared.names[seat]} sent to Lock-up (${card.title})`);
-        case 'getOutCard': {
-          return {
-            ...cleared,
-            heldGetOutFortune: base.drawnCard.deck === 'fortune' ? seat : cleared.heldGetOutFortune,
-            heldGetOutCouncil: base.drawnCard.deck === 'council' ? seat : cleared.heldGetOutCouncil,
-            phase: 'manage',
-            log: pushLog(cleared.log, `${cleared.names[seat]} kept a Get-Out card`),
-          };
-        }
-      }
-    }
-
-    if (base.landKind === 'pay' && base.pendingDebt) {
-      const debt = base.pendingDebt;
-      if (a.t === 'pay') {
-        if (base.cash[seat]! < debt.amount) return null;
-        const cash = base.cash.slice();
-        cash[seat]! -= debt.amount;
-        let pot = base.pot;
-        if (debt.creditor !== null && !base.bankrupt[debt.creditor]) {
-          cash[debt.creditor]! += debt.amount;
-        } else if (debt.eachOther !== undefined) {
-          const others = activeSeats(base.bankrupt).filter((o) => o !== seat);
-          for (const o of others) cash[o]! += debt.eachOther;
-        } else if (debt.toPot && base.settings.freeParkingPot) {
-          pot += debt.amount;
-        }
-        const afterDebt: TycoonState = {
-          ...base,
-          cash,
-          pot,
-          pendingDebt: null,
-          landKind: null,
-          phase: 'manage',
-          log: pushLog(base.log, `${base.names[seat]} settled ₮${debt.amount} (${debt.reason})`),
-        };
-        if (debt.afterRoll !== undefined) {
-          const inLockup = afterDebt.inLockup.slice();
-          const lockupTurns = afterDebt.lockupTurns.slice();
-          inLockup[seat] = false;
-          lockupTurns[seat] = 0;
-          const d1 = afterDebt.lastRoll?.[0] ?? 1;
-          const d2 = afterDebt.lastRoll?.[1] ?? 1;
-          return advanceAndLand({ ...afterDebt, inLockup, lockupTurns }, seat, debt.afterRoll, d1, d2);
-        }
-        return afterDebt;
-      }
-
-      if (a.t === 'bankrupt') {
-        return bankruptPlayer(base, seat, debt.creditor);
-      }
-
-      // Allow selling houses and mortgaging while resolving debt!
-      if (a.t === 'sell') return applySell(base, seat, a.sq);
-      if (a.t === 'mortgage') return applyMortgage(base, seat, a.sq);
-      return null;
-    }
-
-    return null;
-  }
-
-  // --- MANAGE PHASE ---
-  if (base.phase === 'manage') {
-    if (a.t === 'build') {
-      if (!canBuild(base, seat, a.sq)) return null;
-      const def = BOARD[a.sq]!;
-      const cash = base.cash.slice();
-      const houses = base.houses.slice();
-      cash[seat]! -= def.houseCost!;
-      houses[a.sq]! += 1;
-      const label = houses[a.sq] === 5 ? 'a hotel' : `house #${houses[a.sq]}`;
-      return {
-        ...base,
-        cash,
-        houses,
-        log: pushLog(base.log, `${base.names[seat]} built ${label} on ${def.shortName}`),
-      };
-    }
-
-    if (a.t === 'sell') return applySell(base, seat, a.sq);
-    if (a.t === 'mortgage') return applyMortgage(base, seat, a.sq);
-
-    if (a.t === 'unmortgage') {
-      if (!canUnmortgage(base, seat, a.sq)) return null;
-      const cost = unmortgageCost(a.sq);
-      const cash = base.cash.slice();
-      const mortgaged = base.mortgaged.slice();
-      cash[seat]! -= cost;
-      mortgaged[a.sq] = false;
-      return {
-        ...base,
-        cash,
-        mortgaged,
-        log: pushLog(base.log, `${base.names[seat]} unmortgaged ${BOARD[a.sq]!.shortName} (₮${cost})`),
-      };
-    }
-
-    if (a.t === 'propose') {
-      if (base.tradesThisTurn >= MAX_TRADES_PER_TURN) return null;
-      if (a.to === seat || a.to < 0 || a.to >= n || base.bankrupt[a.to]) return null;
-      if (a.give.cash > base.cash[seat]! || a.get.cash > base.cash[a.to]!) return null;
-      if (a.give.cash + a.give.props.length + a.get.cash + a.get.props.length === 0) return null;
-      if (!a.give.props.every((sq) => canTradeProp(base, seat, sq))) return null;
-      if (!a.get.props.every((sq) => canTradeProp(base, a.to, sq))) return null;
-      return {
-        ...base,
-        phase: 'trade',
-        pendingTrade: { from: seat, to: a.to, give: a.give, get: a.get },
-        tradesThisTurn: base.tradesThisTurn + 1,
-        log: pushLog(base.log, `${base.names[seat]} offered a trade to ${base.names[a.to]}`),
-      };
-    }
-
-    if (a.t === 'end') {
-      if (base.doublesStreak > 0 && !base.inLockup[seat]) {
-        return {
-          ...base,
-          phase: 'roll',
-          landKind: null,
-          tradesThisTurn: 0,
-          log: pushLog(base.log, `${base.names[seat]} rolls again (doubles)!`),
-        };
-      }
-      const nextTurn = nextActiveSeat(seat, base.bankrupt);
-      return {
-        ...base,
-        turn: nextTurn,
-        phase: 'roll',
-        landKind: null,
-        doublesStreak: 0,
-        drawnCard: null,
-        tradesThisTurn: 0,
-        turnCount: base.turnCount + 1,
-      };
-    }
-  }
-
-  return null;
-}
-
-function applySell(s: TycoonState, seat: Seat, sq: number): TycoonState | null {
-  if (!canSellHouse(s, seat, sq)) return null;
-  const def = BOARD[sq]!;
-  const cash = s.cash.slice();
-  const houses = s.houses.slice();
-  const refund = Math.floor(def.houseCost! / 2);
-  cash[seat]! += refund;
-  houses[sq]! -= 1;
-  return {
-    ...s,
-    cash,
-    houses,
-    log: pushLog(s.log, `${s.names[seat]} sold building on ${def.shortName} (+₮${refund})`),
-  };
-}
-
-function applyMortgage(s: TycoonState, seat: Seat, sq: number): TycoonState | null {
-  if (!canMortgage(s, seat, sq)) return null;
-  const def = BOARD[sq]!;
-  const cash = s.cash.slice();
-  const mortgaged = s.mortgaged.slice();
-  cash[seat]! += def.mortgage!;
-  mortgaged[sq] = true;
-  return {
-    ...s,
-    cash,
-    mortgaged,
-    log: pushLog(s.log, `${s.names[seat]} mortgaged ${def.shortName} (+₮${def.mortgage})`),
-  };
+export function apply(s: TycoonState, seat: Seat, a: TycoonAction, now = s.lastTickAt): TycoonState | null {
+  if (s.over || !isInt(seat, 0, s.names.length - 1) || s.out[seat]) return null;
+  const d = draft(s);
+  if (!step(d, seat, a)) return null;
+  // No clock was running, so nobody kept the time: a new auction starts from now
+  if (s.timeLeftMs === null && !s.auction) d.lastTickAt = now;
+  d.pace = d.moves !== s.moves ? 1200 + 140 * Math.min(12, d.lastMove!.path.length) + (d.phase === 'card' ? 1300 : 0) : 500;
+  return d;
 }
 
 export function tick(s: TycoonState, now: number): TycoonState | null {
-  if (s.over) return null;
-  const dt = Math.max(0, now - s.lastTickAt);
-  if (dt === 0) return null;
-
-  let next: TycoonState = { ...s, lastTickAt: now };
-  let changed = false;
-
-  if (next.timeRemainingMs !== null) {
-    const prevSec = Math.ceil(next.timeRemainingMs / 1000);
-    const rem = Math.max(0, next.timeRemainingMs - dt);
-    if (rem === 0) {
-      return finishOnTime(next);
-    }
-    if (Math.ceil(rem / 1000) !== prevSec) {
-      next = { ...next, timeRemainingMs: rem };
-      changed = true;
-    } else {
-      next = { ...next, timeRemainingMs: rem };
-    }
+  const dt = now - s.lastTickAt;
+  if (s.over || dt <= 0) return null;
+  const { timeLeftMs: left, auction } = s;
+  if (left === null && !auction) return null;
+  const sec = (ms: number) => Math.ceil(ms / 1000);
+  if (left !== null && left <= dt) {
+    const d = draft(s);
+    d.timeLeftMs = 0;
+    const worth = d.names.map((_, i) => netWorth(d, i));
+    const top = Math.max(...worth);
+    finish(d, 'time', afloat(d).filter((i) => worth[i] === top));
+    d.say.push('Time is up.');
+    return d;
   }
-
-  if (next.phase === 'auction' && next.auction) {
-    const prevSec = Math.ceil(next.auction.remainingMs / 1000);
-    const rem = Math.max(0, next.auction.remainingMs - dt);
-    if (rem === 0) {
-      return resolveAuction({ ...next, auction: { ...next.auction, remainingMs: 0 } });
-    }
-    const nextAuc = { ...next.auction, remainingMs: rem };
-    if (Math.ceil(rem / 1000) !== prevSec) {
-      next = { ...next, auction: nextAuc };
-      changed = true;
-    } else {
-      next = { ...next, auction: nextAuc };
-    }
+  if (auction && auction.leftMs <= dt) {
+    const d = draft(s);
+    d.lastTickAt = now;
+    if (left !== null) d.timeLeftMs = left - dt;
+    closeAuction(d);
+    return d;
   }
-
-  return changed ? next : null;
+  // Only once a second, or every view would go over the wire five times as often
+  if (!(left !== null && sec(left - dt) !== sec(left)) && !(auction && sec(auction.leftMs - dt) !== sec(auction.leftMs))) return null;
+  return { ...s, lastTickAt: now, timeLeftMs: left === null ? null : left - dt, auction: auction && { ...auction, leftMs: auction.leftMs - dt } };
 }
 
 export function view(s: TycoonState, seat: Seat | null): TycoonView {
+  const { rng: _r, deck: _d, lastTickAt: _l, pace: _p, lastOffer: _o, passes, auction, ...pub } = s;
   return {
-    names: s.names,
-    cash: s.cash,
-    positions: s.positions,
-    inLockup: s.inLockup,
-    lockupTurns: s.lockupTurns,
-    getOutCards: s.names.map((_, i) => getOutCardCount(s, i)),
-    bankrupt: s.bankrupt,
-    owners: s.owners,
-    houses: s.houses,
-    mortgaged: s.mortgaged,
-    pot: s.pot,
-    turn: s.turn,
-    phase: s.phase,
-    landKind: s.landKind,
-    doublesStreak: s.doublesStreak,
-    lastRoll: s.lastRoll,
-    lastMove: s.lastMove,
-    drawnCard: s.drawnCard,
-    lastCard: s.lastCard,
-    pendingDebt: s.pendingDebt,
-    auction: s.auction
-      ? {
-          sq: s.auction.sq,
-          decliner: s.auction.decliner,
-          bidsSubmitted: s.auction.bids.map((b) => b !== null),
-          myBid: seat !== null && seat >= 0 && seat < s.names.length ? (s.auction.bids[seat] ?? null) : null,
-          durationMs: s.auction.durationMs,
-          remainingMs: s.auction.remainingMs,
-        }
-      : null,
-    pendingTrade: s.pendingTrade,
-    tradesThisTurn: s.tradesThisTurn,
-    log: s.log,
-    moves: s.moves,
-    turnCount: s.turnCount,
-    over: s.over,
-    winners: s.winners,
-    endReason: s.endReason,
-    timeLimitMs: s.timeLimitMs,
-    timeRemainingMs: s.timeRemainingMs,
-    settings: s.settings,
+    ...pub,
+    passes: s.names.map((_, i) => passes.filter((p) => p.seat === i).length),
+    auction: auction && { stop: auction.stop, by: auction.by, done: auction.bids.map((b) => b !== null), mine: seat === null ? null : (auction.bids[seat] ?? null), leftMs: auction.leftMs },
   };
 }
 
-function isValidTradeBundle(x: unknown): x is TradeBundle {
-  if (!isObj(x)) return false;
-  if (!isInt(x.cash, 0, 1_000_000)) return false;
-  if (!isIntArray(x.props, null, 0, 39) || x.props.length > 28) return false;
-  return new Set(x.props).size === x.props.length;
-}
+const PHASES: readonly Phase[] = ['roll', 'buy', 'card', 'debt', 'auction', 'trade', 'manage'];
+const isBool = (x: unknown): x is boolean => typeof x === 'boolean';
+const isList = (x: unknown, len: number, ok: (v: unknown) => boolean): boolean => Array.isArray(x) && x.length === len && x.every(ok);
+const isText = (x: unknown): boolean => typeof x === 'string' && x.length <= 240;
 
 export function parseView(x: unknown): TycoonView | null {
-  if (!isObj(x)) return null;
-  const {
-    names,
-    cash,
-    positions,
-    inLockup,
-    lockupTurns,
-    getOutCards,
-    bankrupt,
-    owners,
-    houses,
-    mortgaged,
-    pot,
-    turn,
-    phase,
-    landKind,
-    doublesStreak,
-    lastRoll,
-    lastMove,
-    drawnCard,
-    lastCard,
-    pendingDebt,
-    auction,
-    pendingTrade,
-    tradesThisTurn,
-    log,
-    moves,
-    turnCount,
-    over,
-    winners,
-    endReason,
-    timeLimitMs,
-    timeRemainingMs,
-    settings,
-  } = x;
-
-  if (!Array.isArray(names) || names.length < 2 || names.length > 6) return null;
-  if (!names.every((nm) => typeof nm === 'string' && nm.length <= 40)) return null;
-  const n = names.length;
-
-  if (!isIntArray(cash, n, 0, 10_000_000)) return null;
-  if (!isIntArray(positions, n, 0, 39)) return null;
-  if (!Array.isArray(inLockup) || inLockup.length !== n || !inLockup.every((b) => typeof b === 'boolean')) return null;
-  if (!isIntArray(lockupTurns, n, 0, 3)) return null;
-  if (!isIntArray(getOutCards, n, 0, 2)) return null;
-  if (!Array.isArray(bankrupt) || bankrupt.length !== n || !bankrupt.every((b) => typeof b === 'boolean')) return null;
-
-  if (!Array.isArray(owners) || owners.length !== 40) return null;
-  if (!owners.every((o) => o === null || isInt(o, 0, n - 1))) return null;
-  if (!isIntArray(houses, 40, 0, 5)) return null;
-  if (!Array.isArray(mortgaged) || mortgaged.length !== 40 || !mortgaged.every((b) => typeof b === 'boolean')) return null;
-
-  if (!isInt(pot, 0, 10_000_000)) return null;
-  if (!isInt(turn, 0, n - 1)) return null;
-  if (phase !== 'roll' && phase !== 'land' && phase !== 'auction' && phase !== 'manage' && phase !== 'trade') return null;
-  if (landKind !== null && landKind !== 'buy' && landKind !== 'card' && landKind !== 'pay') return null;
-  if (!isInt(doublesStreak, 0, 2)) return null;
-
-  if (lastRoll !== null) {
-    if (!isIntArray(lastRoll, 2, 1, 6)) return null;
+  if (!isObj(x) || !Array.isArray(x.names)) return null;
+  const n = x.names.length;
+  const v = x as unknown as TycoonView;
+  const seat = (q: unknown) => isInt(q, 0, n - 1);
+  const stop = (q: unknown) => isInt(q, 0, STOPS - 1);
+  const MAX = 1e8;
+  if (n < 2 || n > 6 || !isList(v.names, n, (q) => isText(q) && (q as string).length <= 40)) return null;
+  if (!isIntArray(v.cash, n, 0, MAX) || !isIntArray(v.pos, n, 0, STOPS - 1) || !isIntArray(v.tries, n, 0, 3) || !isIntArray(v.passes, n, 0, 2) || !isIntArray(v.rentIn, n, 0, MAX)) return null;
+  if (!isList(v.held, n, isBool) || !isList(v.out, n, isBool) || !isList(v.pawned, STOPS, isBool)) return null;
+  if (!isList(v.owner, STOPS, (q) => q === null || seat(q)) || !isIntArray(v.level, STOPS, 0, TOP_LEVEL)) return null;
+  if (!isInt(v.pot, 0, MAX) || !seat(v.turn) || !PHASES.includes(v.phase) || !isInt(v.doubles, 0, 3)) return null;
+  if (v.roll !== null && !isIntArray(v.roll, 2, 1, 6)) return null;
+  const m: unknown = v.lastMove;
+  if (m !== null && !(isObj(m) && seat(m.seat) && stop(m.from) && isIntArray(m.path, null, 0, STOPS - 1) && m.path.length <= STOPS && isBool(m.rolled) && isBool(m.towed))) return null;
+  if (v.card !== null && !isInt(v.card, 0, CARDS.length - 1)) return null;
+  const q: unknown = v.debt;
+  if (q !== null && !(isObj(q) && isInt(q.amount, 1, MAX) && (q.to === null || seat(q.to)) && isText(q.why) && isBool(q.toPot) && isInt(q.each, 0, MAX) && isInt(q.sail, 0, 12))) return null;
+  const t: unknown = v.trade;
+  if (t !== null && !(isObj(t) && seat(t.from) && seat(t.to) && t.from !== t.to && parseBundle(t.give) && parseBundle(t.get))) return null;
+  const u: unknown = v.auction;
+  if (u !== null && !(isObj(u) && stop(u.stop) && seat(u.by) && isList(u.done, n, isBool) && (u.mine === null || isInt(u.mine, 0, MAX)) && isInt(u.leftMs, 0, BID_MS))) return null;
+  // The phase and what it needs come together
+  if ((v.phase === 'debt') !== (q !== null) || (v.phase === 'trade') !== (t !== null) || (v.phase === 'auction') !== (u !== null) || (v.phase === 'card' && v.card === null)) {
+    if (!v.over) return null;
   }
-
-  if (lastMove !== null) {
-    if (!isObj(lastMove)) return null;
-    if (!isInt(lastMove.seat, 0, n - 1) || !isInt(lastMove.d1, 1, 6) || !isInt(lastMove.d2, 1, 6)) return null;
-    if (!isInt(lastMove.from, 0, 39) || !isInt(lastMove.to, 0, 39)) return null;
-    if (!isIntArray(lastMove.path, null, 0, 39) || lastMove.path.length > 42) return null;
-    if (
-      typeof lastMove.passedStart !== 'boolean' ||
-      typeof lastMove.sentToLockup !== 'boolean' ||
-      typeof lastMove.rolled !== 'boolean'
-    ) {
-      return null;
-    }
-  }
-
-  const checkCard = (c: unknown): boolean =>
-    c === null ||
-    (isObj(c) && (c.deck === 'fortune' || c.deck === 'council') && isInt(c.id, 0, 15) && isInt(c.by, 0, n - 1));
-  if (!checkCard(drawnCard) || !checkCard(lastCard)) return null;
-
-  if (pendingDebt !== null) {
-    if (!isObj(pendingDebt)) return null;
-    if (!isInt(pendingDebt.amount, 1, 10_000_000)) return null;
-    if (pendingDebt.creditor !== null && !isInt(pendingDebt.creditor, 0, n - 1)) return null;
-    if (typeof pendingDebt.reason !== 'string' || pendingDebt.reason.length > 80) return null;
-    if (pendingDebt.afterRoll !== undefined && !isInt(pendingDebt.afterRoll, 2, 12)) return null;
-    if (pendingDebt.toPot !== undefined && typeof pendingDebt.toPot !== 'boolean') return null;
-    if (pendingDebt.eachOther !== undefined && !isInt(pendingDebt.eachOther, 1, 10_000_000)) return null;
-  }
-
-  if (auction !== null) {
-    if (!isObj(auction)) return null;
-    if (!isInt(auction.sq, 0, 39) || !isInt(auction.decliner, 0, n - 1)) return null;
-    if (
-      !Array.isArray(auction.bidsSubmitted) ||
-      auction.bidsSubmitted.length !== n ||
-      !auction.bidsSubmitted.every((b) => typeof b === 'boolean')
-    ) {
-      return null;
-    }
-    if (auction.myBid !== null && !isInt(auction.myBid, 0, 10_000_000)) return null;
-    if (!isInt(auction.durationMs, 1000, 120_000) || !isInt(auction.remainingMs, 0, 120_000)) return null;
-  }
-
-  if (pendingTrade !== null) {
-    if (!isObj(pendingTrade)) return null;
-    if (!isInt(pendingTrade.from, 0, n - 1) || !isInt(pendingTrade.to, 0, n - 1) || pendingTrade.from === pendingTrade.to) return null;
-    if (!isValidTradeBundle(pendingTrade.give) || !isValidTradeBundle(pendingTrade.get)) return null;
-  }
-
-  if (!isInt(tradesThisTurn, 0, 100) || !isInt(moves, 0, 1e7) || !isInt(turnCount, 0, 1e7)) return null;
-  if (!Array.isArray(log) || log.length > 20 || !log.every((l) => typeof l === 'string' && l.length <= 160)) return null;
-  if (typeof over !== 'boolean') return null;
-  if (!isIntArray(winners, null, 0, n - 1) || winners.length > n || new Set(winners).size !== winners.length) return null;
-  if (endReason !== null && endReason !== 'elimination' && endReason !== 'time') return null;
-  if (timeLimitMs !== null && !isInt(timeLimitMs, 60_000, 7_200_000)) return null;
-  if (timeRemainingMs !== null && !isInt(timeRemainingMs, 0, 7_200_000)) return null;
-
-  if (!isObj(settings)) return null;
-  if (settings.startCash !== 1500 && settings.startCash !== 2000) return null;
-  if (
-    typeof settings.auctions !== 'boolean' ||
-    typeof settings.freeParkingPot !== 'boolean' ||
-    typeof settings.doubleOnStart !== 'boolean' ||
-    typeof settings.evenBuild !== 'boolean'
-  ) {
-    return null;
-  }
-  if (settings.timeLimit !== 'none' && settings.timeLimit !== '30' && settings.timeLimit !== '60') return null;
-
-  return x as unknown as TycoonView;
+  if (!isInt(v.trades, 0, MAX_TRADES) || !isInt(v.moves, 0, MAX) || !isInt(v.turns, 0, MAX)) return null;
+  if (!Array.isArray(v.say) || v.say.length > 8 || !v.say.every(isText)) return null;
+  if (!Array.isArray(v.wealth) || v.wealth.length < 1 || v.wealth.length > WEALTH_MAX || !v.wealth.every((r) => isIntArray(r, n, 0, MAX))) return null;
+  if (!isBool(v.over) || !isIntArray(v.winners, null, 0, n - 1) || new Set(v.winners).size !== v.winners.length) return null;
+  if (v.endReason !== null && v.endReason !== 'afloat' && v.endReason !== 'time') return null;
+  if (v.timeLeftMs !== null && !isInt(v.timeLeftMs, 0, 3_600_000)) return null;
+  const s: unknown = v.settings;
+  if (!isObj(s)) return null;
+  const clean = parseSettings(s);
+  return (Object.keys(clean) as (keyof TycoonSettings)[]).every((k) => clean[k] === s[k]) ? v : null;
 }
 
 export function summary(v: TycoonView): ViewSummary {
-  const n = v.names.length;
-  const scores = v.cash.map((c, i) => (v.bankrupt[i] ? 'Out' : `₮${c}`));
-  const status = v.log[v.log.length - 1];
-
+  const scores = v.cash.map((c, i) => (v.out[i] ? 'Out' : money(c)));
   if (v.over) {
-    const winNames = v.winners.map((w) => v.names[w] ?? '?').join(' & ');
-    const text =
-      v.endReason === 'time'
-        ? `${winNames} win${v.winners.length === 1 ? 's' : ''} on net worth at time limit!`
-        : `${winNames} wins Solis Bay!`;
-    return {
-      toAct: [],
-      scores,
-      status: text,
-      outcome: { winners: v.winners, text },
-    };
+    const worth = money(Math.max(...v.winners.map((w) => netWorth(v, w))));
+    return { toAct: [], scores, status: 'Game over', outcome: { winners: v.winners, text: v.endReason === 'time' ? `Time is up. Worth the most: ${worth}` : `The last one afloat, worth ${worth}` } };
   }
-
-  let toAct: Seat[];
-  if (v.phase === 'auction' && v.auction) {
-    toAct = [];
-    for (let i = 0; i < n; i++) {
-      if (!v.bankrupt[i] && !v.auction.bidsSubmitted[i]) toAct.push(i);
-    }
-  } else if (v.phase === 'trade' && v.pendingTrade) {
-    toAct = [v.pendingTrade.to];
-  } else {
-    toAct = [v.turn];
+  const name = (i: Seat) => v.names[i] ?? '?';
+  if (v.auction) {
+    const toAct = v.auction.done.flatMap((b, i) => (b || v.out[i] ? [] : [i]));
+    return { toAct, scores, status: `Sealed bids for ${BOARD[v.auction.stop]!.name}`, outcome: null };
   }
-
-  return { toAct, scores, status, outcome: null };
+  if (v.trade) return { toAct: [v.trade.to], scores, status: `${name(v.trade.to)} answers a trade`, outcome: null };
+  return { toAct: [v.turn], scores, status: `${name(v.turn)}'s turn`, outcome: null };
 }
 
 export const engine: GameEngine<TycoonState, TycoonAction, TycoonView, TycoonSettings> = {
-  init: (players, st, seed, now) => init(players, st, seed, now),
+  init,
   parseAction,
   apply,
   tick,
@@ -1755,5 +806,5 @@ export const engine: GameEngine<TycoonState, TycoonAction, TycoonView, TycoonSet
   parseView,
   summary,
   bot: botMove,
-  botDelayMs: 450,
+  botPauseMs: (s) => s.pace + 350,
 };
